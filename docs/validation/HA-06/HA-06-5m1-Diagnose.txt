@@ -1,0 +1,120 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $oldMode = $env:CTM_HA065M_MODE
+    $old = $env:HELM_PLUGINS
+    $root = Join-Path $env:TEMP ('ctm-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $root | Out-Null
+    try {
+        $env:HELM_PLUGINS = Join-Path $root 'plugins'
+        $plugin = Join-Path $env:HELM_PLUGINS 'ctm-check'
+        New-Item -ItemType Directory -Path $plugin -Force | Out-Null
+        $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+        helm pull cnpg/cloudnative-pg --version 0.30.0 --destination $root
+        if ($LASTEXITCODE -ne 0) { throw 'Chart download failed' }
+        $chart = Join-Path $root 'cloudnative-pg-0.30.0.tgz'
+        $body = @'
+$ErrorActionPreference = 'Stop'
+try {
+    $text = [Console]::In.ReadToEnd()
+    if ($env:CTM_HA065M_MODE -eq 'identity') { [Console]::Out.Write($text); exit 0 }
+    $parts = [regex]::Split($text,'(?m)(?=^---[ \t]*\r?$)')
+    $hits = 0
+    foreach ($i in 0..($parts.Length-1)) {
+        $doc = $parts[$i]
+        if ($doc -cnotmatch '(?m)^kind: Deployment[ \t]*\r?$' -or
+            $doc -cnotmatch '(?m)^  name: cnpg-cloudnative-pg[ \t]*\r?$') { continue }
+        $hits++
+        $m = [regex]::Matches($doc,'(?m)^      containers:[ \t]*\r?$')
+        if ($m.Count -ne 1 -or $doc -cmatch '(?m)^      initContainers:') { throw 'Unexpected pod template' }
+        $nl = if ($doc.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $block = @('      initContainers:', '        - name: ctm-render-only', '          image: example.invalid/ctm:preview') -join $nl
+        $parts[$i] = $doc.Insert($m[0].Index, $block + $nl)
+    }
+    if ($hits -ne 1) { throw "Deployment matches: $hits" }
+    [Console]::Out.Write(($parts -join ''))
+} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+'@
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+        @'
+apiVersion: v1
+type: postrenderer/v1
+name: ctm-check
+version: 0.1.0
+runtime: subprocess
+runtimeConfig:
+  platformCommand:
+    - command: powershell.exe
+      args:
+        - -NoProfile
+        - -NonInteractive
+        - -EncodedCommand
+        - ENCODED
+'@ | ForEach-Object { $_.Replace('ENCODED',$encoded) } | Set-Content -LiteralPath (Join-Path $plugin 'plugin.yaml') -Encoding ASCII
+        $opts = @('cnpg',$chart,'--namespace','cnpg-system','--is-upgrade','--values',$file,'--set','webhook.startupProbe.failureThreshold=12')
+        $before = helm template @opts
+        if ($LASTEXITCODE -ne 0) { throw 'Baseline failed' }
+        $repeat = helm template @opts
+        if ($LASTEXITCODE -ne 0) { throw 'Repeat failed' }
+        $env:CTM_HA065M_MODE = 'identity'
+        $identity = helm template @opts --post-renderer ctm-check
+        if ($LASTEXITCODE -ne 0) { throw 'Identity failed' }
+        $env:CTM_HA065M_MODE = 'insert'
+        $after = helm template @opts --post-renderer ctm-check
+        if ($LASTEXITCODE -ne 0) { throw 'Postrenderer failed' }
+        $block = "      initContainers:`n        - name: ctm-render-only`n          image: example.invalid/ctm:preview`n"
+        $text = $after -join "`n"
+        function Compare-CtmRender([string]$label,[string]$a,[string]$b) {
+            $same = $a.Equals($b,[StringComparison]::Ordinal)
+            Write-Host "$label Equal=$same Chars=$($a.Length)/$($b.Length)"
+            if ($same) { return }
+            $left = [regex]::Split($a,'(?m)^---[ \t]*$')
+            $right = [regex]::Split($b,'(?m)^---[ \t]*$')
+            $n = 0
+            for ($j=0; $j -lt [Math]::Max($left.Length,$right.Length); $j++) {
+                $x = [string]$left[$j]
+                $y = [string]$right[$j]
+                if ($x.Equals($y,[StringComparison]::Ordinal)) { continue }
+                $n++
+                if ($n -gt 8) { continue }
+                $kx = [regex]::Match($x,'(?m)^kind: ([a-zA-Z0-9]+)').Groups[1].Value
+                $ky = [regex]::Match($y,'(?m)^kind: ([a-zA-Z0-9]+)').Groups[1].Value
+                $lx = $x.Split([char]10)
+                $ly = $y.Split([char]10)
+                $i = 0
+                while ($i -lt [Math]::Min($lx.Length,$ly.Length) -and $lx[$i].Equals($ly[$i],[StringComparison]::Ordinal)) { $i++ }
+                $u = [string]$lx[$i]
+                $v = [string]$ly[$i]
+                $unicode = ($u -match '[^\x00-\x7f]' -or $v -match '[^\x00-\x7f]')
+                Write-Host "  Part=$j Kind=$kx/$ky FirstLine=$($i+1) Length=$($u.Length)/$($v.Length) NonASCII=$unicode"
+            }
+            Write-Host "  Parts=$($left.Length)/$($right.Length) DifferentParts=$n"
+        }
+        $base = $before -join "`n"
+        $passThrough = $identity -join "`n"
+        $count = [regex]::Matches($text,[regex]::Escape($block)).Count
+        Write-Host "ExactBlocks=$count MarkerCount=$([regex]::Matches($text,'ctm-render-only').Count)"
+        Compare-CtmRender 'Baseline vs repeat' $base ($repeat -join "`n")
+        Compare-CtmRender 'Baseline vs identity' $base $passThrough
+        if ($count -eq 1) {
+            $clean = $text.Replace($block,'')
+            Compare-CtmRender 'Identity vs cleaned' $passThrough $clean
+            Compare-CtmRender 'Baseline vs cleaned' $base $clean
+        } else { Write-Host 'Block count differs - comparison skipped' }
+        $dep = @(($text -split '(?m)^---[ \t]*$') | Where-Object { $_ -cmatch '(?m)^kind: Deployment[ \t]*$' })
+        if ($dep.Count -ne 1) { throw 'Expected one deployment' }
+        $json = $dep[0] | kubectl --context docker-desktop -n cnpg-system create --dry-run=client --validate=false -f - -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Client conversion failed' }
+        $obj = ConvertFrom-Json -InputObject ($json -join "`n")
+        $spec = $obj.spec.template.spec
+        $mgr = @($spec.containers | Where-Object { $_.name -eq 'manager' })
+        if ($obj.metadata.name -ne 'cnpg-cloudnative-pg' -or $obj.spec.replicas -ne 3 -or
+            @($spec.initContainers).Count -ne 1 -or $spec.initContainers[0].name -ne 'ctm-render-only' -or
+            $mgr.Count -ne 1 -or $mgr[0].startupProbe.failureThreshold -ne 12 -or
+            $mgr[0].startupProbe.periodSeconds -ne 5) { throw 'Unexpected deployment' }
+    } finally {
+        $env:CTM_HA065M_MODE = $oldMode
+        $env:HELM_PLUGINS = $old
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+    Write-Host 'END HA-06.5m1 | deployment structure OK | review comparisons | no rollout'
+}

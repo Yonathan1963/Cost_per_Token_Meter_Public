@@ -1,0 +1,132 @@
+# Cost per Token Meter - Helm values
+# Highly available by default: 3 API replicas, 2 workers (leader-elected),
+# 2 collectors (adapter leases), PostgreSQL with 3 instances and synchronous
+# replication via the CloudNativePG operator. Rolling updates without downtime.
+
+image:
+  repository: ghcr.io/yonathan1963/cost-per-token-meter-public   # change to your registry
+  tag: ""                                                 # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Operator token for the first login. Use an existing secret in production.
+bootstrap:
+  existingSecret: ""          # secret with key "token"
+  token: ""                   # only used if existingSecret is empty; random if both empty
+
+# Separates advisory-lock leases if several installations share one database
+leaseNamespace: ""
+
+database:
+  # cnpg: create a CloudNativePG Cluster (operator must be installed: see docs/en/operations.md)
+  # external: use an existing PostgreSQL 15+ (non-superuser owner role!)
+  mode: cnpg
+  # One database account per service instead of the owner of the tables for all of them.
+  # New installation: set it to true at once. Existing installation: first upgrade with false, which creates
+  # the accounts, then upgrade again with true. See docs/en/operations.md, section 3.5.
+  separateAccounts: false
+  external:
+    existingSecret: ""        # secret with key "url": postgresql://user:pass@host:5432/db (the owner of the tables)
+    poolerSecret: ""          # optional: URL through a transaction-mode pooler for the API
+    # with separateAccounts: secrets with key "url" for the accounts ctm_api, ctm_worker and ctm_collector
+    # (apiSecret may point to the pooler)
+    apiSecret: ""
+    workerSecret: ""
+    collectorSecret: ""
+  cnpg:
+    instances: 3
+    imageName: ""             # e.g. ghcr.io/cloudnative-pg/postgresql:16; empty = operator default
+    storage:
+      size: 20Gi
+      storageClass: ""
+    walStorage:
+      size: 5Gi
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required   # "preferred" favors self-healing over durability
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { memory: 2Gi }
+    postgresqlParameters:
+      max_connections: "200"
+      shared_buffers: 256MB
+    monitoring: false            # PodMonitor for the Prometheus operator
+    pooler:
+      enabled: true              # PgBouncer (transaction mode) in front of the primary, for the API
+      instances: 2
+    scheduledBackup:
+      enabled: false
+      schedule: "0 0 2 * * *"    # six fields, seconds first
+      method: volumeSnapshot     # or "plugin" (Barman Cloud Plugin), see CloudNativePG docs
+      pluginName: barman-cloud.cloudnative-pg.io
+
+api:
+  replicas: 3
+  workers: 2                   # uvicorn worker processes per pod
+  resources:
+    requests: { cpu: 200m, memory: 256Mi }
+    limits: { memory: 768Mi }
+  pdb:
+    minAvailable: 2
+  autoscaling:
+    enabled: false
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  service:
+    type: ClusterIP
+    port: 80
+  ingress:
+    enabled: false
+    className: ""
+    host: metering.example.com
+    annotations: {}
+    tls: []                    # - secretName: metering-tls
+                               #   hosts: [metering.example.com]
+
+worker:
+  replicas: 2                  # one leader works, the other takes over
+  recomputeHours: 3
+  intervalSeconds: 60
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+collector:
+  replicas: 2                  # each adapter instance is leased by exactly one replica
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  # secrets referenced by adapter configs (password_env, community_env)
+  extraEnvFromSecret: ""
+
+demo:
+  enabled: false               # load the article's sample rack and run the device simulator
+  backfillDays: 2
+
+networkPolicy:
+  enabled: true
+  # where the meters live (out-of-band management network); empty = allow all egress for collectors
+  collectorEgressCIDRs: []
+  ingressNamespaceSelector:    # namespace of the ingress controller
+    kubernetes.io/metadata.name: ingress-nginx
+
+serviceMonitor:
+  enabled: false
+  interval: 30s
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  fsGroup: 10001
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+
+topologySpread: true           # spread replicas over zones and nodes
+nodeSelector: {}
+tolerations: []
+extraEnv: []

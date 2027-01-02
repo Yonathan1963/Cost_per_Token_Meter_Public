@@ -1,0 +1,70 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+import ast,re,subprocess
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*a):
+    return subprocess.check_output(['git',*a]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('Review HEAD')
+print('HA-07.1z12 |',rev,'| committed sources only')
+paths=git('ls-tree','-r','--name-only',rev,'src/ctm','db').splitlines()
+audit=set('adapter_instance api_key app characteristic_def cost_pool deployment gpu gpu_assignment invoice meter node parameter power_price principal rack rate_card route_policy site tenant tenant_contract token_weight'.split())
+day={'usage_interval','deployment_energy'}
+dml=re.compile(r'\b(?:insert\s+into|update|delete\s+from|merge\s+into|copy)\s+(?:only\s+)?(?:[\w"]+\.)?"?(\w+)',re.I)
+focus=re.compile(r'\b(?:usage_interval|deployment_energy|power_price|424242|7208|7207)\b',re.I)
+tx=re.compile(r'\b(?:transaction|tx|commit|rollback|autocommit|connect_raw|pg_advisory\w*)\b',re.I)
+rows=[]; files=0
+for path in paths:
+    if not path.endswith(('.py','.sql')):continue
+    files+=1
+    src=git('show',rev+':'+path)
+    if path.endswith('.sql'):
+        for i,line in enumerate(src.splitlines(),1):
+            if focus.search(line): print('SQL',path,i,','.join(focus.findall(line)))
+        continue
+    tree=ast.parse(src)
+    parent={}
+    for n in ast.walk(tree):
+        for child in ast.iter_child_nodes(n):parent[child]=n
+    defs=(ast.FunctionDef,ast.AsyncFunctionDef)
+    def owner(n):
+        while n in parent:
+            n=parent[n]
+            if isinstance(n,defs):return n
+        return tree
+    groups={}
+    for n in ast.walk(tree):
+        if not isinstance(n,(ast.Constant,ast.Call,ast.JoinedStr)):continue
+        g=groups.setdefault(owner(n),[set(),set(),set(),set()])
+        if isinstance(n,ast.Call):
+            name=getattr(n.func,'attr',getattr(n.func,'id',''))
+            g[3].add((n.lineno,name))
+            if tx.fullmatch(name):g[2].add((n.lineno,name))
+            continue
+        if isinstance(n,ast.JoinedStr):
+            value=ast.unparse(n)
+        elif isinstance(n.value,str):value=n.value
+        else:continue
+        for m in dml.finditer(value):
+            target=m[1].lower()
+            if target in audit|day:g[0].add((n.lineno,target))
+        for hit in focus.findall(value):g[1].add((n.lineno,hit.lower()))
+        if re.search(r'\b(?:insert\s+into|update|delete\s+from|copy)\s*(?:\{|%|$)',value,re.I):
+            g[1].add((n.lineno,'dynamic?'))
+    for fn,g in groups.items():
+        name=getattr(fn,'name','<module>')
+        rows.append((path,name,getattr(fn,'lineno',1),*g))
+def fmt(items):return ','.join(str(i)+'='+x for i,x in sorted(items)) or '-'
+names={name for _,name,_,writes,refs,_,_ in rows if refs or any(x in day for _,x in writes)}
+print('Python | A=audit D=day | locations are hints')
+for path,name,line,writes,refs,txn,calls in sorted(rows,key=lambda r:r[:3]):
+    links={(i,x) for i,x in calls if x in names and x not in ('__init__','<module>')}
+    if not (refs or writes or links):continue
+    a={(i,x) for i,x in writes if x in audit}
+    d=writes-a
+    print(path+':'+str(line),name,'A',fmt(a),'D',fmt(d),'refs',fmt(refs),'tx',fmt(txn),'calls',fmt(links))
+print('END HA-07.1z12 | files',files,'| static hints only | no DB | no changes')
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1z12' }
+}

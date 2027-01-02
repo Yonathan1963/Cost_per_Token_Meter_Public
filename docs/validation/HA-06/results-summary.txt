@@ -1,0 +1,11 @@
+HA-06 | 16-17 December 2026 | Historical summary
+HA-06.4 PASS | leader changed before replacement readiness | 600 ACK
+HA-06.5t FAIL | manager API discovery timeout | exit 1 | F-08
+HA-06.6b-c PASS | TLS attempt 2 OK | manager ready | 2 quorum streams
+HA-06.7d-f PASS | 12/12 table counts matched | 5933 rows | counts only
+HA-06.7g PASS | both leaders on worker 3 | 3 ready
+HA-06.7h PASS | 300 ACK | maximum gap 160 ms
+HA-06.7i-j PASS | 1200 attempts | 1175 ACK | 25 UNKNOWN absent
+ACK 51 to ACK 77 | 51536.60 - 51478.41 = 58.19 seconds
+All 1175 confirmed ID/IP pairs matched on each of three instances.
+Final replay gaps 0 at sample. F-08 mitigation tested, follow-up open.

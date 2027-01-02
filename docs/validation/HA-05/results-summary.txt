@@ -1,0 +1,13 @@
+HA-05 | 2026-12-16 | Historical lab summary | Handbook chapters 59-68
+HA-05.2  PASS | single session | 300 successful | P95 11.891 ms
+HA-05.3a PASS | new TLS connection per transaction | 300 successful | P95 33.141 ms
+HA-05.3b PASS | backend terminated after 150 | IDs 151-300 on same primary
+HA-05.4  PASS | process stop | ctm-pg-2 to ctm-pg-1
+500 attempts | 474 ACK | 26 UNKNOWN | ID 95 persisted | 25 absent
+475 rows per instance | ACK 69 to ACK 96 gap 16.11 s
+HA-05.5  PASS | worker loss | ctm-pg-1 to ctm-pg-2
+1000 attempts | 955 ACK | 45 UNKNOWN | 45 absent
+955 rows per instance | ACK gap 81.15 s | ACK 120 before worker restart
+HA-05.6 | failure runs only | 1500 attempts | 1429 ACK retained
+71 UNKNOWN | 1 persisted | 70 absent | 1430 rows across both runs per instance
+No CTM retry test. ACK gaps include client delays. General RPO unverified.

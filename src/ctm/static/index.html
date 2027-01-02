@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cost per Token Meter</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true">⚡</span><div><b data-i18n="app_title">Cost per Token Meter</b><small data-i18n="tagline"></small></div></div>
+  <div class="who" id="who"></div>
+  <div class="tools">
+    <button class="lang" data-lang="en">EN</button><button class="lang" data-lang="de">DE</button>
+    <button id="logout" class="ghost" data-i18n="sign_out" hidden>Sign out</button>
+  </div>
+</header>
+<div class="layout">
+  <nav id="nav" hidden></nav>
+  <main id="main"></main>
+</div>
+<footer><span data-i18n="disclaimer"></span> · <a href="/docs" target="_blank" rel="noopener">API (OpenAPI)</a> · <span id="version"></span></footer>
+<div id="tip" class="tip" hidden></div>
+<script src="/static/i18n.js"></script>
+<script src="/static/charts.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

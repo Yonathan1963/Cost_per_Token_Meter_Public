@@ -1,0 +1,49 @@
+# Nur fuer das isolierte Labor. Keine CTM-Anwendungsressourcen.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: ctm-pg
+  namespace: ctm-db-lab
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+  bootstrap:
+    initdb:
+      database: ctm
+      owner: ctm
+  postgresql:
+    parameters:
+      max_connections: "200"
+      shared_buffers: 256MB
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+  storage:
+    size: 20Gi
+    storageClass: standard
+  walStorage:
+    size: 5Gi
+    storageClass: standard
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                  - desktop-worker
+                  - desktop-worker2
+                  - desktop-worker3

@@ -1,0 +1,74 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','-n','ctm-db-lab')
+    $raw = kubectl @k get clusters.postgresql.cnpg.io ctm-pg -o json
+    if ($LASTEXITCODE -ne 0) { throw 'Cluster query failed' }
+    $cl = $raw | ConvertFrom-Json
+    if ($cl.status.currentPrimary -ne 'ctm-pg-2' -or $cl.status.targetPrimary -ne 'ctm-pg-2' -or $cl.status.readyInstances -ne 3) { throw 'Check cluster roles' }
+    $sys = kubectl @k exec ctm-pg-2 -c postgres -- psql -X -qAt -U postgres -d ctm -c "SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery() AND (SELECT count(*) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum')=2;"
+    if ($LASTEXITCODE -ne 0 -or $sys -ne '7719903963431231519') { throw 'Check DB identity or replication' }
+    $ip = kubectl @k get pod ctm-pg-2 -o jsonpath='{.status.podIP}'
+    if ($LASTEXITCODE -ne 0 -or $ip -notmatch '^[0-9.]+$') { throw 'Check primary IP' }
+    $tag = [guid]::NewGuid().ToString('N')
+    $name = "ha05-$tag"
+    $schema = "ha05_$tag"
+    Write-Host "Pod=$name Schema=$schema ExpectedPrimaryIP=$ip"
+    $script = @'
+set -eu
+cd /tmp
+pgbench --version
+check=$(psql -XAtq -v ON_ERROR_STOP=1 -c "SELECT current_database(), current_user, host(inet_server_addr()), pg_is_in_recovery(), current_setting('synchronous_commit'), ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();")
+echo "DB|user|server|recovery|sync_commit|TLS: $check"
+test "$check" = "ctm|ctm|__IP__|f|on|t"
+psql -X -v ON_ERROR_STOP=1 -c "CREATE SCHEMA __SCHEMA__; CREATE TABLE __SCHEMA__.probe (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, inserted_at timestamptz NOT NULL DEFAULT clock_timestamp(), server_ip inet DEFAULT inet_server_addr());"
+echo 'INSERT INTO __SCHEMA__.probe DEFAULT VALUES;' > probe.sql
+pgbench -n -c 1 -j 1 -t 300 -R 10 -P 5 -f probe.sql -l ctm
+awk '{print $3}' pgbench_log.* | sort -n > times
+awk 'NR==150 {print "p50_us=" $1} NR==285 {print "p95_us=" $1} NR==297 {print "p99_us=" $1} END {print "log_rows=" NR; if(NR!=300)exit 1}' times
+psql -X -v ON_ERROR_STOP=1 -c "SELECT host(server_ip),count(*),min(id),max(id),max(inserted_at)-min(inserted_at) AS insert_span FROM __SCHEMA__.probe GROUP BY server_ip;"
+'@
+    $script = $script.Replace('__SCHEMA__',$schema).Replace('__IP__',$ip).Replace("`r",'')
+    $envList = @(
+        @{name='PGHOST';value='ctm-pg-rw'}
+        @{name='PGDATABASE';value='ctm'}
+        @{name='PGSSLMODE';value='require'}
+        @{name='PGCONNECT_TIMEOUT';value='5'}
+        @{name='PGOPTIONS';value='-c statement_timeout=5000 -c synchronous_commit=on'}
+        @{name='PGUSER';valueFrom=@{secretKeyRef=@{name='ctm-pg-app';key='username'}}}
+        @{name='PGPASSWORD';valueFrom=@{secretKeyRef=@{name='ctm-pg-app';key='password'}}}
+    )
+    $spec = @{
+        apiVersion='v1';kind='Pod';metadata=@{name=$name}
+        spec=@{
+            nodeSelector=@{'kubernetes.io/hostname'='desktop-worker3'}
+            automountServiceAccountToken=$false;restartPolicy='Never';activeDeadlineSeconds=150
+            containers=@(@{name='probe';image='postgres:16-alpine';command=@('/bin/sh','-c',$script);env=$envList
+                securityContext=@{runAsUser=70;runAsNonRoot=$true;allowPrivilegeEscalation=$false;capabilities=@{drop=@('ALL')};seccompProfile=@{type='RuntimeDefault'}}
+            })
+        }
+    }
+    $spec | ConvertTo-Json -Depth 15 -Compress | kubectl @k create -f -
+    if ($LASTEXITCODE -ne 0) { throw 'Pod creation failed' }
+    $phase = ''
+    for ($i=0; $i -lt 85; $i++) {
+        Start-Sleep -Seconds 2
+        $phase = kubectl @k get pod $name -o jsonpath='{.status.phase}'
+        if ($LASTEXITCODE -ne 0) { throw 'Query failed' }
+        if ($phase -in @('Succeeded','Failed')) { break }
+    }
+    kubectl @k logs $name
+    if ($LASTEXITCODE -ne 0 -or $phase -ne 'Succeeded') { throw "Inspect pod $name ($phase). No retry." }
+    foreach ($p in 'ctm-pg-1','ctm-pg-2','ctm-pg-3') {
+        $ok = $false
+        for ($i=0; $i -lt 10; $i++) {
+            $r = kubectl @k exec $p -c postgres -- psql -XAtq -U postgres -d ctm -c "SELECT count(*),min(id),max(id),count(*) FILTER (WHERE server_ip='$ip'),pg_is_in_recovery() FROM $schema.probe;"
+            $role = if ($p -eq 'ctm-pg-2') { 'f' } else { 't' }
+            if ($LASTEXITCODE -eq 0 -and $r -ceq "300|1|300|300|$role") { $ok=$true; break }
+            Start-Sleep -Seconds 1
+        }
+        Write-Host "$p $r"
+        if (!$ok) { throw "Review replication on $p" }
+    }
+    Write-Host "PASS HA-05 BASELINE | 300 rows on all 3 instances | no failover" -ForegroundColor Green
+    Write-Host "Optional cleanup of completed client only: kubectl --context docker-desktop -n ctm-db-lab delete pod $name"
+}

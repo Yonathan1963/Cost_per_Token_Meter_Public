@@ -1,0 +1,34 @@
+& {
+    $ErrorActionPreference='Stop'
+    $k=@('--context','docker-desktop','--request-timeout=15s')
+    $name='cnpg-cloudnative-pg-5d5f685494-6kt49'
+    $sql="SELECT system_identifier,application_name,pg_wal_lsn_diff(pg_current_wal_lsn(),replay_lsn) FROM pg_control_system() CROSS JOIN pg_stat_replication WHERE NOT pg_is_in_recovery() AND state='streaming' AND sync_state='quorum' ORDER BY application_name;"
+    function Get-CtmFinal {
+        $raw=kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Query failed $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    $ok=$false
+    for ($i=0; $i -lt 13; $i++) {
+        $p=Get-CtmFinal pod $name -n cnpg-system
+        $m=$p.status.containerStatuses[0]
+        $a=$p.status.initContainerStatuses[0]
+        if ($p.metadata.uid -ne 'ade40ebf-4f81-44dd-89f1-7b93cb6d99bf' -or $m.restartCount -ne 1 -or $a.restartCount -ne 1 -or $a.state.terminated.exitCode -ne 0) { throw 'Review operator UID or restarts' }
+        $cl=Get-CtmFinal clusters.postgresql.cnpg.io ctm-pg -n ctm-db-lab
+        $dep=Get-CtmFinal deployment cnpg-cloudnative-pg -n cnpg-system
+        $age=0
+        if ($m.state.running.startedAt) { $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($m.state.running.startedAt)).TotalSeconds }
+        Write-Host "ManagerSeconds=$([int]$age) Restarts=$($m.restartCount) Ready=$($m.ready) Primary=$($cl.status.currentPrimary) Phase=$($cl.status.phase)"
+        if ($cl.status.currentPrimary -ne 'ctm-pg-2' -or $cl.status.targetPrimary -ne 'ctm-pg-2') { throw 'Review primary' }
+        $rows=@(kubectl @k -n ctm-db-lab exec ctm-pg-2 -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql)
+        if ($LASTEXITCODE -ne 0) { throw 'SQL failed' }
+        $rows
+        if ($age -ge 60 -and $m.ready -and $dep.status.availableReplicas -eq 3 -and $cl.status.readyInstances -eq 3 -and $cl.status.phase -eq 'Cluster in healthy state' -and ($rows -join ',') -eq '7719903963431231519|ctm-pg-1|0,7719903963431231519|ctm-pg-3|0') { $ok=$true; break }
+        if ($i -lt 12) { Start-Sleep -Seconds 5 }
+    }
+    kubectl @k -n cnpg-system get pods,leases,pdb -o wide
+    if ($LASTEXITCODE -ne 0) { throw 'Operator query failed' }
+    kubectl cnpg status ctm-pg --context docker-desktop -n ctm-db-lab
+    if ($LASTEXITCODE -ne 0 -or !$ok) { throw 'Review recovery or replay gap. No changes.' }
+    Write-Host 'PASS HA-06.6c | manager stable | 2 quorum streams | replay gap 0 at sample | read only' -ForegroundColor Green
+}

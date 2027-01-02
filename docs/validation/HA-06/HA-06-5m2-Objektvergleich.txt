@@ -1,0 +1,143 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $python = $null
+    foreach ($candidate in 'py.exe','python.exe') {
+        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+        if (!$cmd -or $cmd.Source -like '*WindowsApps*') { continue }
+        $flags = @()
+        if ($candidate -eq 'py.exe') { $flags = @('-3') }
+        & $cmd.Source @flags -c "import yaml,sys; print(sys.version.split()[0],yaml.__version__)"
+        if ($LASTEXITCODE -eq 0) { $python = $cmd.Source; break }
+    }
+    if (!$python) { throw 'Python 3 with PyYAML required. No installation performed.' }
+    $oldMode = $env:CTM_HA065M_MODE
+    $old = $env:HELM_PLUGINS
+    $root = Join-Path $env:TEMP ('ctm-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $root | Out-Null
+    try {
+        $env:HELM_PLUGINS = Join-Path $root 'plugins'
+        $plugin = Join-Path $env:HELM_PLUGINS 'ctm-check'
+        New-Item -ItemType Directory -Path $plugin -Force | Out-Null
+        $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+        helm pull cnpg/cloudnative-pg --version 0.30.0 --destination $root
+        if ($LASTEXITCODE -ne 0) { throw 'Chart download failed' }
+        $chart = Join-Path $root 'cloudnative-pg-0.30.0.tgz'
+        $body = @'
+$ErrorActionPreference = 'Stop'
+try {
+    $text = [Console]::In.ReadToEnd()
+    if ($env:CTM_HA065M_MODE -eq 'identity') { [Console]::Out.Write($text); exit 0 }
+    $parts = [regex]::Split($text,'(?m)(?=^---[ \t]*\r?$)')
+    $hits = 0
+    foreach ($i in 0..($parts.Length-1)) {
+        $doc = $parts[$i]
+        if ($doc -cnotmatch '(?m)^kind: Deployment[ \t]*\r?$' -or
+            $doc -cnotmatch '(?m)^  name: cnpg-cloudnative-pg[ \t]*\r?$') { continue }
+        $hits++
+        $m = [regex]::Matches($doc,'(?m)^      containers:[ \t]*\r?$')
+        if ($m.Count -ne 1 -or $doc -cmatch '(?m)^      initContainers:') { throw 'Unexpected pod template' }
+        $nl = if ($doc.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $block = @('      initContainers:', '        - name: ctm-render-only', '          image: example.invalid/ctm:preview') -join $nl
+        $parts[$i] = $doc.Insert($m[0].Index, $block + $nl)
+    }
+    if ($hits -ne 1) { throw "Deployment matches: $hits" }
+    [Console]::Out.Write(($parts -join ''))
+} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+'@
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+        @'
+apiVersion: v1
+type: postrenderer/v1
+name: ctm-check
+version: 0.1.0
+runtime: subprocess
+runtimeConfig:
+  platformCommand:
+    - command: powershell.exe
+      args:
+        - -NoProfile
+        - -NonInteractive
+        - -EncodedCommand
+        - ENCODED
+'@ | ForEach-Object { $_.Replace('ENCODED',$encoded) } | Set-Content -LiteralPath (Join-Path $plugin 'plugin.yaml') -Encoding ASCII
+        $opts = @('cnpg',$chart,'--namespace','cnpg-system','--is-upgrade','--values',$file,'--set','webhook.startupProbe.failureThreshold=12')
+        $before = helm template @opts
+        if ($LASTEXITCODE -ne 0) { throw 'Baseline failed' }
+
+        $env:CTM_HA065M_MODE = 'identity'
+        $identity = helm template @opts --post-renderer ctm-check
+        if ($LASTEXITCODE -ne 0) { throw 'Identity failed' }
+        $env:CTM_HA065M_MODE = 'insert'
+        $after = helm template @opts --post-renderer ctm-check
+        if ($LASTEXITCODE -ne 0) { throw 'Postrenderer failed' }
+        $utf = New-Object System.Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText((Join-Path $root 'baseline'),($before -join "`n")+"`n",$utf)
+        [IO.File]::WriteAllText((Join-Path $root 'identity'),($identity -join "`n")+"`n",$utf)
+        [IO.File]::WriteAllText((Join-Path $root 'insert'),($after -join "`n")+"`n",$utf)
+        $check = Join-Path $root 'check.py'
+        @'
+import sys,json,yaml,pathlib
+class Loader(yaml.SafeLoader):
+    def construct_mapping(self,node,deep=False):
+        result=super().construct_mapping(node,deep)
+        if len(result)!=len(node.value) or any(type(k)!=str for k in result):
+            raise ValueError("duplicate or non-string key")
+        return result
+def load(name):
+    docs={}
+    empty=0
+    for obj in yaml.load_all((pathlib.Path(sys.argv[1])/name).read_text(encoding="utf-8-sig"),Loader=Loader):
+        if obj is None:
+            empty+=1
+            continue
+        m=obj["metadata"]
+        key=(obj["apiVersion"],obj["kind"],m.get("namespace",""),m["name"])
+        if key in docs: raise ValueError("duplicate resource")
+        docs[key]=obj
+    print(name,"Resources",len(docs),"Empty",empty)
+    return docs
+def canonical(x):
+    return json.dumps(x,sort_keys=True,allow_nan=False)
+def compare(label,a,b):
+    diff=0
+    for k in sorted(set(a)|set(b)):
+        if k not in a: reason="ADDED"
+        elif k not in b: reason="MISSING"
+        elif canonical(a[k])!=canonical(b[k]): reason="CHANGED"
+        else: continue
+        print(label,reason,"/".join(k))
+        diff+=1
+    print(label,"Differences",diff)
+    return diff
+def main():
+    a,b,c=map(load,["baseline","identity","insert"])
+    d=compare("Baseline-Identity",a,b)
+    targets=[k for k in c if k[1]=="Deployment" and k[3]=="cnpg-cloudnative-pg"]
+    if len(targets)!=1: raise ValueError("deployment count")
+    dep=c[targets[0]]["spec"]
+    pod=dep["template"]["spec"]
+    if pod.get("initContainers")!=[{"name":"ctm-render-only","image":"example.invalid/ctm:preview"}]:
+        raise ValueError("unexpected initContainers")
+    mgr,=[x for x in pod["containers"] if x["name"]=="manager"]
+    probe=mgr["startupProbe"]
+    if (dep["replicas"],probe["failureThreshold"],probe["periodSeconds"])!=(3,12,5):
+        raise ValueError("replicas or probe")
+    del pod["initContainers"]
+    d+=compare("Identity-Cleaned",b,c)
+    d+=compare("Baseline-Cleaned",a,c)
+    return int(d!=0)
+try:
+    sys.exit(main())
+except Exception as exc:
+    print("Check stopped:",type(exc).__name__,str(exc) if type(exc)==ValueError else "details hidden")
+    sys.exit(2)
+'@ | Set-Content -LiteralPath $check -Encoding ASCII
+        & $python @flags $check $root
+        if ($LASTEXITCODE -ne 0) { throw 'Review object comparison. No rollout.' }
+    } finally {
+        $env:CTM_HA065M_MODE = $oldMode
+        $env:HELM_PLUGINS = $old
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+    Write-Host 'PASS HA-06.5m2 | only expected init | no rollout' -ForegroundColor Green
+}

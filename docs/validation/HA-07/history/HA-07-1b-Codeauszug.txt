@@ -1,0 +1,48 @@
+& {
+    $ErrorActionPreference='Stop'
+    $code=@'
+from pathlib import Path
+import os, subprocess, datetime, re
+def git(*args):
+    return subprocess.check_output(['git',*args])
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+if git('rev-parse','HEAD').decode().strip()!=rev:
+    raise SystemExit('HEAD changed. Review commit before continuing.')
+files={
+ 'src/ctm/db.py':None,
+ 'src/ctm/collector.py':None,
+ 'src/ctm/worker.py':None,
+ 'src/ctm/api/main.py':[(398,483)],
+ 'src/ctm/sim/server.py':[(193,208)],
+ 'src/ctm/engine/rollup.py':None,
+ 'src/ctm/engine/billing.py':[(26,157)],
+ 'db/migrations/0001_schema_v1_3.sql':None,
+ 'db/migrations/0002_application.sql':None,
+}
+report=['HA-07.1b | Git source | '+rev]
+flags=0
+for path,ranges in files.items():
+    lines=git('cat-file','blob',rev+':'+path).decode('utf-8-sig').splitlines()
+    report.append('\n=== '+path+' ===')
+    count=0
+    for i,line in enumerate(lines,1):
+        if ranges and not any(a<=i<=b for a,b in ranges): continue
+        if re.search(r'(?i)://[^\s/]+:[^\s/]+@|-----BEGIN .*PRIVATE KEY|\b(password|secret|api_key|access_token)\s*[:=]\s*['+chr(34)+chr(39)+']',line):
+            line='[REDACTED - inspect locally]'
+            flags+=1
+        report.append(f'{i:04d}  {line}')
+        count+=1
+    print(path,count)
+    if not count: raise SystemExit('Empty selection')
+dest=Path(os.environ['LOCALAPPDATA'])/'CTM-Lab'/'Review'
+dest.mkdir(exist_ok=True,parents=True)
+out=dest/('HA-07-1b-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.txt')
+with out.open('x',encoding='utf-8-sig') as f:
+    f.write('\n'.join(report)+'\n')
+print('Report='+str(out))
+print('Redacted lines=',flags,'| manual review required before sharing')
+print('END HA-07.1b | local report only | no upload')
+'@
+    $code | python -I -B -
+    if ($LASTEXITCODE -ne 0) { throw 'Review extraction error' }
+}

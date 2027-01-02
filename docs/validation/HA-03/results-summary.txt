@@ -1,0 +1,15 @@
+HA-03 | Historical lab summary | 2026-12-16 | CET
+Source: Cost per Token Meter handbook v0.1.1, chapters 52-54, figure 49
+HA-03.1 PASS | marker checks before stop 9/9
+HA-03.2 PASS | restored marker schemas 3/3 | one row each
+Historical markers.dump SHA256 (dump excluded)
+BBEA19769220FCCF760F06446D275953F35192373499664517792FA6F1EFD2B5
+HA-03.3 PASS | PostgreSQL immediate stop | no worker stopped
+16:23:03 CET | +0.00 s | request on ctm-pg-2
++3.25 s  | target ctm-pg-1
++8.74 s  | primary ctm-pg-1
++11.41 s | writer endpoint ctm-pg-1
++24.94 s | ready 3/3
++27.04 s | stability confirmed twice
+Final marker checks 9/9 | two quorum streams
+Client write outage and transaction loss were not measured.

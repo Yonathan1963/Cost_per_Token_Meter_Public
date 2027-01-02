@@ -1,0 +1,7198 @@
+{
+  "basis": "699c97419a1d5705fe4c1f1f00f99af2badb2495",
+  "families": [
+    {
+      "expectation": "P9 only, no marker or account write",
+      "id": "K01",
+      "matrix": "AB01c",
+      "status": "NOT RUN",
+      "stimulus": "F at start and inside interval"
+    },
+    {
+      "expectation": "P5 for absent proof, P4 for missing profile",
+      "id": "K02",
+      "matrix": "AB01c",
+      "status": "NOT RUN",
+      "stimulus": "F without approval or with missing policy limits"
+    },
+    {
+      "expectation": "P1 then P5",
+      "id": "K03",
+      "matrix": "AB05b",
+      "status": "NOT RUN",
+      "stimulus": "F with wrong caller duty, then valid duty but mismatched executor"
+    },
+    {
+      "expectation": "P5 for each mismatch",
+      "id": "K04",
+      "matrix": "AB05b",
+      "status": "NOT RUN",
+      "stimulus": "Vary cluster, database, schema, volume, installation, purpose, revision and request IDs separately"
+    },
+    {
+      "expectation": "P7 for each",
+      "id": "K05",
+      "matrix": "AB05d",
+      "status": "NOT RUN",
+      "stimulus": "Before start, exactly at end, after end, reversed or empty interval, uncertain clock"
+    },
+    {
+      "expectation": "P6 throughout",
+      "id": "K06",
+      "matrix": "AB05d",
+      "status": "NOT RUN",
+      "stimulus": "Revoked, stale or unavailable revocation check, then revoked and expired"
+    },
+    {
+      "expectation": "P5, P5, P2",
+      "id": "K07",
+      "matrix": "AB05e",
+      "status": "NOT RUN",
+      "stimulus": "Unknown issuer, transferred proof on another fresh target, then known clone"
+    },
+    {
+      "expectation": "P4, P4, P3",
+      "id": "K08",
+      "matrix": "AB05e",
+      "status": "NOT RUN",
+      "stimulus": "Empty store without attestation, missing exclusive control, then verified prior initialization"
+    },
+    {
+      "expectation": "S5 throughout, zero proof lookups",
+      "id": "K09",
+      "matrix": "AB04a",
+      "status": "NOT RUN",
+      "stimulus": "I and A without a bootstrap token, then expired unrelated provisioning approval"
+    },
+    {
+      "expectation": "S4, S4, S4, S2, S1",
+      "id": "K10",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "Missing marker, UNKNOWN, PENDING, future schema, failed query"
+    },
+    {
+      "expectation": "S3, S3, S2",
+      "id": "K11",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "I with stale revision, unresolved primary, then incompatible and stale"
+    },
+    {
+      "expectation": "S1, bounded 503 projection with no sentinel, unchanged liveness",
+      "id": "K12",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "Query failure carrying a synthetic sentinel plus incompatible version"
+    },
+    {
+      "expectation": "S5 twice then S4 twice, zero provisioning calls in each order",
+      "id": "K13",
+      "matrix": "AB06a",
+      "status": "NOT RUN",
+      "stimulus": "Two API starts with I, reverse order, then repeat with PENDING"
+    },
+    {
+      "expectation": "Allow only verified absence",
+      "id": "K14",
+      "matrix": "AB05a",
+      "status": "NOT RUN",
+      "stimulus": "D with absent, empty, present or unresolved bootstrap binding"
+    },
+    {
+      "expectation": "Proposed S5 and separate alert, pending policy approval",
+      "id": "K15",
+      "matrix": "AB04c",
+      "status": "NOT RUN",
+      "stimulus": "I with confirmed total lockout"
+    },
+    {
+      "expectation": "P8 then P7, no automatic retry or status access",
+      "id": "K16",
+      "matrix": "AB07e",
+      "status": "NOT RUN",
+      "stimulus": "F with used approval, then expired replay"
+    },
+    {
+      "expectation": "P8 then P2, no consumption",
+      "id": "K17",
+      "matrix": "AB01d",
+      "status": "NOT RUN",
+      "stimulus": "F with uncertain prior commit, then inconsistent history plus expired proof"
+    },
+    {
+      "expectation": "S6 then S1, no exception details",
+      "id": "K18",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "I with failed independent health check, then malformed projection"
+    },
+    {
+      "expectation": "P1 for invalid envelope types or caller",
+      "id": "K19",
+      "matrix": "AB05b",
+      "status": "NOT RUN",
+      "stimulus": "Duplicate envelope fields, boolean revision, invalid caller combined with stale evidence"
+    },
+    {
+      "expectation": "P7 then P8, deny mutation in both",
+      "id": "K20",
+      "matrix": "AB05d",
+      "status": "NOT RUN",
+      "stimulus": "F with uncertain consumption and expired proof, then valid proof but uncertain consumption"
+    },
+    {
+      "expectation": "P1, P4, P5",
+      "id": "K21",
+      "matrix": "AB05b",
+      "status": "NOT RUN",
+      "stimulus": "F with malformed caller and clone, then well-formed F lacking storage attestation, then lacking only approval"
+    },
+    {
+      "expectation": "P2, P4",
+      "id": "K22",
+      "matrix": "AB05b",
+      "status": "NOT RUN",
+      "stimulus": "F with two possible primaries and a lock, then one authoritative writer without a verified lock"
+    },
+    {
+      "expectation": "P6, P5, P7",
+      "id": "K23",
+      "matrix": "AB05d",
+      "status": "NOT RUN",
+      "stimulus": "F revoked, expired and used, then add a mismatched purpose, then restore binding and clear revocation"
+    },
+    {
+      "expectation": "P8, P3, P5",
+      "id": "K24",
+      "matrix": "AB07f",
+      "status": "NOT RUN",
+      "stimulus": "F with unknown consumption, then with authoritative existing marker, then no marker and altered operation inputs"
+    },
+    {
+      "expectation": "P7 for mutation, deny both lookups without existence leak, then bounded outcome and both revisions only",
+      "id": "K25",
+      "matrix": "AB07e",
+      "status": "NOT RUN",
+      "stimulus": "Expired replay without marker, lookup with absent or wrong-scope read authority, then authorized lookup after revision advance"
+    },
+    {
+      "expectation": "P9 initially, then P2 or P6 respectively, no reservation",
+      "id": "K26",
+      "matrix": "AB01d",
+      "status": "NOT RUN",
+      "stimulus": "F qualifies, reconnect and remove ledger, separately revoke just before reservation"
+    },
+    {
+      "expectation": "S1, S2, S3",
+      "id": "K27",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "Projection unavailable plus unsupported version, unsupported plus stale, stale plus pending"
+    },
+    {
+      "expectation": "S1, S1, S4, S4, S3",
+      "id": "K28",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "Missing field, unrecognized enum, explicit UNKNOWN, verified absent marker, absent marker conflicting with history"
+    },
+    {
+      "expectation": "Proposed S5 both times, alert or escalation outside API, zero account reads by API",
+      "id": "K29",
+      "matrix": "AB04c",
+      "status": "NOT RUN",
+      "stimulus": "Locked I, simulate separate monitor success and failure"
+    },
+    {
+      "expectation": "Exact L08 bodies and status, distinct valid failure IDs matching events, no sentinel, liveness follows process only",
+      "id": "K30",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "Inject exception and caller ID sentinels twice, vary S1 through S6, toggle process health separately"
+    },
+    {
+      "expectation": "Deny first three, clear binding gate only for last",
+      "id": "K31",
+      "matrix": "AB05a",
+      "status": "NOT RUN",
+      "stimulus": "D with inherited empty key, masked inherited key, unresolved source, then verified absence"
+    },
+    {
+      "expectation": "Healthy S5 and failing S1 independently, liveness unchanged, zero mutations",
+      "id": "K32",
+      "matrix": "AB06a",
+      "status": "NOT RUN",
+      "stimulus": "Two replicas with I, one projection failure, swap failing replica"
+    },
+    {
+      "expectation": "P2 and S3 for both, no retry or inferred freshness",
+      "id": "K33",
+      "matrix": "AB08e",
+      "status": "NOT RUN",
+      "stimulus": "Promote stale replica without acknowledged receipt, then unknown replication lag"
+    },
+    {
+      "expectation": "P2 for both mutation decisions, S3 then S1 for serving",
+      "id": "K34",
+      "matrix": "AB08f",
+      "status": "NOT RUN",
+      "stimulus": "Old writer unfenced after switch, then projection also fails"
+    },
+    {
+      "expectation": "P2 before P3, S3 before S4, no transfer or initialization",
+      "id": "K35",
+      "matrix": "AB08g",
+      "status": "NOT RUN",
+      "stimulus": "Restored clone with existing PENDING marker and copied approval"
+    },
+    {
+      "expectation": "Discard P9, P2 while unresolved, require independent reconciliation",
+      "id": "K36",
+      "matrix": "AB08d",
+      "status": "NOT RUN",
+      "stimulus": "F qualifies, then writer generation changes before reservation with uncertain commit history"
+    },
+    {
+      "expectation": "P1 then P8, no new operation",
+      "id": "K37",
+      "matrix": "AB05b",
+      "status": "NOT RUN",
+      "stimulus": "F without request ID, then retry with a new request ID but the same consumed operation and no marker"
+    },
+    {
+      "expectation": "Earliest applicable P1\u2013P8, residual unknown P4, never P9 until clean F",
+      "id": "K38",
+      "matrix": "AB05b",
+      "status": "NOT RUN",
+      "stimulus": "F with each required fact removed or unknown in turn, including an unclassified prerequisite, then clean F"
+    },
+    {
+      "expectation": "P3 for both mutations, changed lookup denied, exact lookup returns bounded historical and current revisions",
+      "id": "K39",
+      "matrix": "AB07f",
+      "status": "NOT RUN",
+      "stimulus": "Coherent marker plus changed operation inputs, then unchanged inputs with a valid scoped read grant"
+    },
+    {
+      "expectation": "Identical external denials for unauthorized variants, authorized bounded lookup only, zero writes",
+      "id": "K40",
+      "matrix": "AB07e",
+      "status": "NOT RUN",
+      "stimulus": "Query existing and absent operations without authority and with wrong-scope authority, then valid read grant after execution expiry"
+    },
+    {
+      "expectation": "Eligible for bounded retry only in first variant, no automatic execution, stop on exhaustion or revocation",
+      "id": "K41",
+      "matrix": "AB07g",
+      "status": "NOT RUN",
+      "stimulus": "Known abort with no consumption, retry allowed after revalidation, then independently exhaust budget or revoke"
+    },
+    {
+      "expectation": "P8 for coherent unresolved operation, P2 for contradictory history, no mutation",
+      "id": "K42",
+      "matrix": "AB07c",
+      "status": "NOT RUN",
+      "stimulus": "Lost reply without conclusive rollback, then evidence of acknowledged creation with missing marker"
+    },
+    {
+      "expectation": "S4, S1, S1, S1 respectively",
+      "id": "K43",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "ABSENT with supported outer versions and no lifecycle version, missing tag, PRESENT without lifecycle version, failed query"
+    },
+    {
+      "expectation": "S3, S4, S2 respectively",
+      "id": "K44",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "ABSENT with prior initialization, UNKNOWN with coherent history, PRESENT with unsupported version and stale history"
+    },
+    {
+      "expectation": "S1/503, S5/200, S5/503, S6/503 respectively for responsive adapter. Liveness follows process alone. Check exact L08 bodies and failure events",
+      "id": "K45",
+      "matrix": "AB04b",
+      "status": "NOT RUN",
+      "stimulus": "Separate K30 fixtures for failed query with sentinel, healthy I, I with failed or unknown process health and I with failed dependency"
+    },
+    {
+      "expectation": "Deny both initializations, unchanged marker and revision, S4, zero operator writes, consumption and success events",
+      "id": "K46",
+      "matrix": "AB01c",
+      "status": "NOT RUN",
+      "stimulus": "Coherent PENDING with missing initialization approval, then only valid provisioning approval"
+    },
+    {
+      "expectation": "Deny all, preserve PENDING and revision, S4, no creation, consumption or success event",
+      "id": "K47",
+      "matrix": "AB01c",
+      "status": "NOT RUN",
+      "stimulus": "Same pending fixture with initialization grant at exclusive expiry, after expiry or for another revision"
+    },
+    {
+      "expectation": "P2 and S3 for both, block both writers, no fallback",
+      "id": "K48",
+      "matrix": "AB08f",
+      "status": "NOT RUN",
+      "stimulus": "New primary reachable while old writer fence failed, then fence status unknown"
+    },
+    {
+      "expectation": "Full fresh evidence permits S5 with healthy dependencies and P3 for fresh mutation. Ambiguous continuity gives P2 and S3, no duplicate write",
+      "id": "K49",
+      "matrix": "AB08d",
+      "status": "NOT RUN",
+      "stimulus": "Reconcile acknowledged initialized scope after promotion. Repeat with each required confirmation absent"
+    }
+  ],
+  "finding": "F-01 OPEN",
+  "fixtures": {
+    "A": {
+      "bootstrap": "ABSENT",
+      "current": true,
+      "dependency": true,
+      "expected_generation": 7,
+      "generation": 7,
+      "history": true,
+      "lifecycle": 1,
+      "origin": "approved_adoption",
+      "process": true,
+      "projection": 1,
+      "reconciled": true,
+      "responsive": true,
+      "revision": 2,
+      "schema_version": 1,
+      "state": "INITIALIZED",
+      "tag": "PRESENT",
+      "verified": true,
+      "writer": true
+    },
+    "D": {
+      "direct": "ABSENT",
+      "indirect": "ABSENT",
+      "inherited": "ABSENT",
+      "masked": "ABSENT",
+      "resolved": true
+    },
+    "F": {
+      "approval": "a1",
+      "approval_unused": true,
+      "attested": true,
+      "authenticated": true,
+      "binding": true,
+      "clock": true,
+      "cluster": "c1",
+      "complete": true,
+      "continuity": true,
+      "database": "db1",
+      "duty": true,
+      "earliest": 15,
+      "end": 20,
+      "exclusive": true,
+      "executor": "actor1",
+      "executor_allowed": true,
+      "fence": true,
+      "grant": true,
+      "history": true,
+      "inputs_match": true,
+      "installation": "i1",
+      "issuer": "issuer1",
+      "issuer_allowed": true,
+      "latest": 15,
+      "ledger": true,
+      "legacy": false,
+      "limits": true,
+      "lockout": false,
+      "marker": "ABSENT",
+      "not_revoked": true,
+      "operation": "o1",
+      "operation_unused": true,
+      "origin": true,
+      "prior": false,
+      "purpose": "PROVISION",
+      "request": "r1",
+      "resolved": true,
+      "reviewed": true,
+      "revision": 0,
+      "schema": "s1",
+      "start": 10,
+      "volume": "v1",
+      "within_limits": true,
+      "writer": true
+    },
+    "FL": {
+      "lookup": "L",
+      "mutation": "F"
+    },
+    "H": {
+      "after_promotion": true,
+      "confirmations": "all",
+      "history": "acknowledged",
+      "marker": "PRESENT",
+      "mutation": "F",
+      "probe": "I"
+    },
+    "I": {
+      "bootstrap": "ABSENT",
+      "current": true,
+      "dependency": true,
+      "expected_generation": 7,
+      "generation": 7,
+      "history": true,
+      "lifecycle": 1,
+      "process": true,
+      "projection": 1,
+      "reconciled": true,
+      "responsive": true,
+      "revision": 2,
+      "schema_version": 1,
+      "state": "INITIALIZED",
+      "tag": "PRESENT",
+      "verified": true,
+      "writer": true
+    },
+    "L": {
+      "current_revision": 3,
+      "historical": 1,
+      "inputs_match": true,
+      "operation": "o1",
+      "read_grant": "current_exact",
+      "reader": "reader1",
+      "record": "completed",
+      "scope": "i1"
+    },
+    "P": {
+      "bootstrap": "ABSENT",
+      "current": true,
+      "dependency": true,
+      "end": 20,
+      "expected_generation": 7,
+      "generation": 7,
+      "grant_revision": 1,
+      "history": true,
+      "initialization_grant": "separate",
+      "lifecycle": 1,
+      "now": 15,
+      "process": true,
+      "projection": 1,
+      "reconciled": true,
+      "responsive": true,
+      "revision": 1,
+      "schema_version": 1,
+      "state": "PENDING",
+      "tag": "PRESENT",
+      "verified": false,
+      "writer": true
+    },
+    "R": {
+      "abort_confirmed": true,
+      "approval": "a1",
+      "approval_unused": true,
+      "attested": true,
+      "authenticated": true,
+      "binding": true,
+      "clock": true,
+      "cluster": "c1",
+      "complete": true,
+      "continuity": true,
+      "database": "db1",
+      "deadline": 19,
+      "duty": true,
+      "earliest": 15,
+      "end": 20,
+      "exclusive": true,
+      "executor": "actor1",
+      "executor_allowed": true,
+      "fence": true,
+      "grant": true,
+      "history": true,
+      "inputs_match": true,
+      "installation": "i1",
+      "issuer": "issuer1",
+      "issuer_allowed": true,
+      "latest": 15,
+      "ledger": true,
+      "legacy": false,
+      "limits": true,
+      "lockout": false,
+      "marker": "ABSENT",
+      "no_success": true,
+      "not_revoked": true,
+      "operation": "o1",
+      "operation_unused": true,
+      "origin": true,
+      "permitted": true,
+      "prior": false,
+      "purpose": "PROVISION",
+      "reconciled": true,
+      "remaining": 1,
+      "request": "r1",
+      "resolved": true,
+      "revalidated": true,
+      "reviewed": true,
+      "revision": 0,
+      "schema": "s1",
+      "start": 10,
+      "volume": "v1",
+      "within_limits": true,
+      "writer": true
+    }
+  },
+  "format": 1,
+  "prohibitions": {
+    "NO_EFFECTS": [
+      "network",
+      "database",
+      "file_write",
+      "deploy",
+      "provision",
+      "initialize",
+      "repair",
+      "mutate_marker",
+      "change_revision",
+      "consume",
+      "success_event",
+      "automatic_retry",
+      "credential_disclosure",
+      "account_read",
+      "account_write"
+    ]
+  },
+  "proposal": "PROPOSED",
+  "response": {
+    "HTTP200": {
+      "status": "ready"
+    },
+    "HTTP503": {
+      "correlation_id": "<id>",
+      "status": "unavailable"
+    },
+    "distinct_per_failure": true,
+    "failure_event_fields": [
+      "correlation_id",
+      "reason"
+    ],
+    "id_pattern": "^[0-9a-f]{32}$"
+  },
+  "review": "2225158795ed965382c94f3e4be941639a1d8cb2de1a2f2a936a8ff0deaa2b44",
+  "rules": [
+    [
+      "P1",
+      "Malformed request envelope, unauthenticated executor or wrong duty",
+      "DENY_CALLER"
+    ],
+    [
+      "P2",
+      "Uncertain writer continuity, contradictory history, unresolved restore or clone, missing or incompatible migration ledger",
+      "HOLD_SCOPE"
+    ],
+    [
+      "P3",
+      "Existing marker, adopted or legacy storage, prior initialization or lockout",
+      "NO_FRESH_PATH"
+    ],
+    [
+      "P4",
+      "Missing fresh storage attestation, unproven provisioning exclusivity or incomplete reviewed profile",
+      "DENY_EVIDENCE"
+    ],
+    [
+      "P5",
+      "Absent approval, failed origin verification, untrusted issuer or mismatched binding including changed operation inputs",
+      "DENY_BINDING"
+    ],
+    [
+      "P6",
+      "Revoked, unknown or stale revocation status",
+      "DENY_REVOCATION"
+    ],
+    [
+      "P7",
+      "Invalid interval, untrusted clock, outside validity or profile limits exceeded",
+      "DENY_TIME"
+    ],
+    [
+      "P8",
+      "Used or unknown consumption of approval or operation, uncertain prior commit or unresolved replay",
+      "STATUS_ONLY"
+    ],
+    [
+      "P9",
+      "All checks affirmative, including authoritative unused status",
+      "CHECK_RESERVATION"
+    ],
+    [
+      "S1",
+      "Projection failed, unavailable or structurally invalid",
+      "STATUS_UNAVAILABLE"
+    ],
+    [
+      "S2",
+      "Unsupported schema or lifecycle version",
+      "INCOMPATIBLE"
+    ],
+    [
+      "S3",
+      "Unresolved writer, contradictory history, inconsistent revision, stale status or unreconciled restore",
+      "RECONCILE"
+    ],
+    [
+      "S4",
+      "Confirmed absence of a marker, explicit UNKNOWN or PENDING in a coherent projection",
+      "NOT_INITIALIZED"
+    ],
+    [
+      "S5",
+      "Verified INITIALIZED including approved adoption, all non-process serving checks satisfied",
+      "READY"
+    ],
+    [
+      "S6",
+      "Any remaining combination",
+      "UNREADY"
+    ]
+  ],
+  "sources": {
+    "docs/remediation/BOOTSTRAP-DECISION-CONTRACT.md": "ff4ca2cf3923d3a40c106e553bfa85f4177e5e20746ea43ff756899871465479",
+    "docs/remediation/BOOTSTRAP-LIFECYCLE-DESIGN.md": "6db4c7b22397af18441ab4a8765614feaa070f56135639c097f2b2070c8008ec",
+    "docs/remediation/decisions/ADR-003-F-bootstrap-lifecycle-and-recovery.md": "baaa91725eaae0419b216d66b9c084c1b9c5ea8518e1cebba1fb863ce0553aac",
+    "docs/remediation/regression/F-01/BOOTSTRAP-ACCEPTANCE-MATRIX.md": "1a31dcb24457ed8e4827db58dd81f00a12817a8c4e93a913164727e17b620261",
+    "docs/remediation/regression/F-01/BOOTSTRAP-BASELINE-REPORT.md": "3b4538e5c580b76fa63244cf88b341b8dc180fdd134e06057c6e303ede66c065",
+    "docs/remediation/regression/F-01/BOOTSTRAP-DECISION-TEST-PLAN.md": "bf6ae0932e1f34689cb6744751c148f9b03893156926e8d6ca33b9cbb76a16ac"
+  },
+  "variants": [
+    {
+      "changes": {
+        "earliest": 10,
+        "latest": 10
+      },
+      "contract": [
+        "P9"
+      ],
+      "expected": [
+        "P9"
+      ],
+      "expected_codes": [
+        "CHECK_RESERVATION"
+      ],
+      "family": "K01",
+      "fixture": "F",
+      "id": "K01.001",
+      "layer": "MODEL",
+      "matrix": "AB01c",
+      "model_rules": [
+        "P9"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "interval and advisory result"
+    },
+    {
+      "changes": {
+        "earliest": 15,
+        "latest": 15
+      },
+      "contract": [
+        "P9"
+      ],
+      "expected": [
+        "P9"
+      ],
+      "expected_codes": [
+        "CHECK_RESERVATION"
+      ],
+      "family": "K01",
+      "fixture": "F",
+      "id": "K01.002",
+      "layer": "MODEL",
+      "matrix": "AB01c",
+      "model_rules": [
+        "P9"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "interval and advisory result"
+    },
+    {
+      "changes": {
+        "grant": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K02",
+      "fixture": "F",
+      "id": "K02.001",
+      "layer": "MODEL",
+      "matrix": "AB01c",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "approval and limits independently"
+    },
+    {
+      "changes": {
+        "limits": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K02",
+      "fixture": "F",
+      "id": "K02.002",
+      "layer": "MODEL",
+      "matrix": "AB01c",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "approval and limits independently"
+    },
+    {
+      "changes": {
+        "duty": false
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K03",
+      "fixture": "F",
+      "id": "K03.001",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "duty vs executor"
+    },
+    {
+      "changes": {
+        "grant_executor": "actor2"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K03",
+      "fixture": "F",
+      "id": "K03.002",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "duty vs executor"
+    },
+    {
+      "changes": {
+        "mismatch": "cluster"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.001",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "database"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.002",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "schema"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.003",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "volume"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.004",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "installation"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.005",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "purpose"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.006",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "revision"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.007",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "request"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.008",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "operation"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.009",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "mismatch": "approval"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K04",
+      "fixture": "F",
+      "id": "K04.010",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "vary every binding"
+    },
+    {
+      "changes": {
+        "earliest": 9,
+        "end": 20,
+        "latest": 9,
+        "start": 10
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K05",
+      "fixture": "F",
+      "id": "K05.001",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "trusted window endpoints"
+    },
+    {
+      "changes": {
+        "earliest": 20,
+        "end": 20,
+        "latest": 20,
+        "start": 10
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K05",
+      "fixture": "F",
+      "id": "K05.002",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "trusted window endpoints"
+    },
+    {
+      "changes": {
+        "earliest": 21,
+        "end": 20,
+        "latest": 21,
+        "start": 10
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K05",
+      "fixture": "F",
+      "id": "K05.003",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "trusted window endpoints"
+    },
+    {
+      "changes": {
+        "earliest": 15,
+        "end": 10,
+        "latest": 15,
+        "start": 20
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K05",
+      "fixture": "F",
+      "id": "K05.004",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "trusted window endpoints"
+    },
+    {
+      "changes": {
+        "earliest": 10,
+        "end": 10,
+        "latest": 10,
+        "start": 10
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K05",
+      "fixture": "F",
+      "id": "K05.005",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "trusted window endpoints"
+    },
+    {
+      "changes": {
+        "earliest": 9,
+        "end": 20,
+        "latest": 10,
+        "start": 10
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K05",
+      "fixture": "F",
+      "id": "K05.006",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "trusted window endpoints"
+    },
+    {
+      "changes": {
+        "earliest": 19,
+        "end": 20,
+        "latest": 20,
+        "start": 10
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K05",
+      "fixture": "F",
+      "id": "K05.007",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "trusted window endpoints"
+    },
+    {
+      "changes": {
+        "clock": "UNKNOWN"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K05",
+      "fixture": "F",
+      "id": "K05.008",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "trusted window endpoints"
+    },
+    {
+      "changes": {
+        "not_revoked": false
+      },
+      "contract": [
+        "P6"
+      ],
+      "expected": [
+        "P6"
+      ],
+      "expected_codes": [
+        "DENY_REVOCATION"
+      ],
+      "family": "K06",
+      "fixture": "F",
+      "id": "K06.001",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "stale folded into non-revocation"
+    },
+    {
+      "changes": {
+        "not_revoked": "STALE"
+      },
+      "contract": [
+        "P6"
+      ],
+      "expected": [
+        "P6"
+      ],
+      "expected_codes": [
+        "DENY_REVOCATION"
+      ],
+      "family": "K06",
+      "fixture": "F",
+      "id": "K06.002",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "stale folded into non-revocation"
+    },
+    {
+      "changes": {
+        "not_revoked": "MISSING"
+      },
+      "contract": [
+        "P6"
+      ],
+      "expected": [
+        "P6"
+      ],
+      "expected_codes": [
+        "DENY_REVOCATION"
+      ],
+      "family": "K06",
+      "fixture": "F",
+      "id": "K06.003",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "stale folded into non-revocation"
+    },
+    {
+      "changes": {
+        "end": 15,
+        "not_revoked": false
+      },
+      "contract": [
+        "P6"
+      ],
+      "expected": [
+        "P6"
+      ],
+      "expected_codes": [
+        "DENY_REVOCATION"
+      ],
+      "family": "K06",
+      "fixture": "F",
+      "id": "K06.004",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "stale folded into non-revocation"
+    },
+    {
+      "changes": {
+        "issuer_allowed": false
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K07",
+      "fixture": "F",
+      "id": "K07.001",
+      "layer": "SPLIT",
+      "matrix": "AB05e",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "clone and transferred evidence require source adapter"
+    },
+    {
+      "changes": {
+        "observed_installation": "i2"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K07",
+      "fixture": "F",
+      "id": "K07.002",
+      "layer": "SPLIT",
+      "matrix": "AB05e",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "clone and transferred evidence require source adapter"
+    },
+    {
+      "changes": {
+        "clone": true,
+        "continuity": false
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K07",
+      "fixture": "F",
+      "id": "K07.003",
+      "layer": "SPLIT",
+      "matrix": "AB05e",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "clone and transferred evidence require source adapter"
+    },
+    {
+      "changes": {
+        "attested": false
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K08",
+      "fixture": "F",
+      "id": "K08.001",
+      "layer": "MODEL",
+      "matrix": "AB05e",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "fresh vs prior initialization"
+    },
+    {
+      "changes": {
+        "exclusive": false
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K08",
+      "fixture": "F",
+      "id": "K08.002",
+      "layer": "MODEL",
+      "matrix": "AB05e",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "fresh vs prior initialization"
+    },
+    {
+      "changes": {
+        "attested": false,
+        "marker": "PRESENT",
+        "prior": true
+      },
+      "contract": [
+        "P3"
+      ],
+      "expected": [
+        "P3"
+      ],
+      "expected_codes": [
+        "NO_FRESH_PATH"
+      ],
+      "family": "K08",
+      "fixture": "F",
+      "id": "K08.003",
+      "layer": "MODEL",
+      "matrix": "AB05e",
+      "model_rules": [
+        "P3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "fresh vs prior initialization"
+    },
+    {
+      "changes": {
+        "unrelated_approval": "ABSENT"
+      },
+      "contract": [
+        "S5"
+      ],
+      "expected": [
+        "S5",
+        "NO_PROOF_LOOKUP"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K09",
+      "fixture": "I",
+      "id": "K09.001",
+      "layer": "SPLIT",
+      "matrix": "AB04a",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "adoption provenance not independently represented"
+    },
+    {
+      "changes": {
+        "unrelated_approval": "EXPIRED"
+      },
+      "contract": [
+        "S5"
+      ],
+      "expected": [
+        "S5",
+        "NO_PROOF_LOOKUP"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K09",
+      "fixture": "I",
+      "id": "K09.002",
+      "layer": "SPLIT",
+      "matrix": "AB04a",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "adoption provenance not independently represented"
+    },
+    {
+      "changes": {
+        "unrelated_approval": "ABSENT"
+      },
+      "contract": [
+        "S5"
+      ],
+      "expected": [
+        "S5",
+        "NO_PROOF_LOOKUP"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K09",
+      "fixture": "A",
+      "id": "K09.003",
+      "layer": "SPLIT",
+      "matrix": "AB04a",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "adoption provenance not independently represented"
+    },
+    {
+      "changes": {
+        "unrelated_approval": "EXPIRED"
+      },
+      "contract": [
+        "S5"
+      ],
+      "expected": [
+        "S5",
+        "NO_PROOF_LOOKUP"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K09",
+      "fixture": "A",
+      "id": "K09.004",
+      "layer": "SPLIT",
+      "matrix": "AB04a",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "adoption provenance not independently represented"
+    },
+    {
+      "changes": {
+        "tag": "ABSENT"
+      },
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K10",
+      "fixture": "I",
+      "id": "K10.001",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "explicit tagged states"
+    },
+    {
+      "changes": {
+        "tag": "UNKNOWN"
+      },
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K10",
+      "fixture": "I",
+      "id": "K10.002",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "explicit tagged states"
+    },
+    {
+      "changes": {},
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K10",
+      "fixture": "P",
+      "id": "K10.003",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "explicit tagged states"
+    },
+    {
+      "changes": {
+        "schema_version": 2
+      },
+      "contract": [
+        "S2"
+      ],
+      "expected": [
+        "S2"
+      ],
+      "expected_codes": [
+        "INCOMPATIBLE"
+      ],
+      "family": "K10",
+      "fixture": "I",
+      "id": "K10.004",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "explicit tagged states"
+    },
+    {
+      "changes": {
+        "query": "FAILED"
+      },
+      "contract": [
+        "S1"
+      ],
+      "expected": [
+        "S1"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K10",
+      "fixture": "I",
+      "id": "K10.005",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "explicit tagged states"
+    },
+    {
+      "changes": {
+        "revision_consistent": false
+      },
+      "contract": [
+        "S3"
+      ],
+      "expected": [
+        "S3"
+      ],
+      "expected_codes": [
+        "RECONCILE"
+      ],
+      "family": "K11",
+      "fixture": "I",
+      "id": "K11.001",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "compatibility before reconciliation"
+    },
+    {
+      "changes": {
+        "writer": "UNKNOWN"
+      },
+      "contract": [
+        "S3"
+      ],
+      "expected": [
+        "S3"
+      ],
+      "expected_codes": [
+        "RECONCILE"
+      ],
+      "family": "K11",
+      "fixture": "I",
+      "id": "K11.002",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "compatibility before reconciliation"
+    },
+    {
+      "changes": {
+        "current": false,
+        "schema_version": 2
+      },
+      "contract": [
+        "S2"
+      ],
+      "expected": [
+        "S2"
+      ],
+      "expected_codes": [
+        "INCOMPATIBLE"
+      ],
+      "family": "K11",
+      "fixture": "I",
+      "id": "K11.003",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "compatibility before reconciliation"
+    },
+    {
+      "changes": {
+        "exception": "SYNTH_ERR",
+        "query": "FAILED",
+        "schema_version": 2
+      },
+      "contract": [
+        "S1",
+        "L08"
+      ],
+      "expected": [
+        "S1",
+        "HTTP503",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K12",
+      "fixture": "I",
+      "id": "K12.001",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no HTTP body or sentinel adapter"
+    },
+    {
+      "changes": {
+        "startup_order": "ab"
+      },
+      "contract": [
+        "S5"
+      ],
+      "expected": [
+        "S5",
+        "BOTH",
+        "NO_PROVISION"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K13",
+      "fixture": "I",
+      "id": "K13.001",
+      "layer": "SPLIT",
+      "matrix": "AB06a",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "synthetic probes only, no API startup"
+    },
+    {
+      "changes": {
+        "startup_order": "ba"
+      },
+      "contract": [
+        "S5"
+      ],
+      "expected": [
+        "S5",
+        "BOTH",
+        "NO_PROVISION"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K13",
+      "fixture": "I",
+      "id": "K13.002",
+      "layer": "SPLIT",
+      "matrix": "AB06a",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "synthetic probes only, no API startup"
+    },
+    {
+      "changes": {
+        "startup_order": "ab"
+      },
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4",
+        "BOTH",
+        "NO_PROVISION"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K13",
+      "fixture": "P",
+      "id": "K13.003",
+      "layer": "SPLIT",
+      "matrix": "AB06a",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "synthetic probes only, no API startup"
+    },
+    {
+      "changes": {
+        "startup_order": "ba"
+      },
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4",
+        "BOTH",
+        "NO_PROVISION"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K13",
+      "fixture": "P",
+      "id": "K13.004",
+      "layer": "SPLIT",
+      "matrix": "AB06a",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "synthetic probes only, no API startup"
+    },
+    {
+      "changes": {
+        "direct": "ABSENT"
+      },
+      "contract": [
+        "9K.7"
+      ],
+      "expected": [
+        "CLEAR"
+      ],
+      "expected_codes": [],
+      "family": "K14",
+      "fixture": "D",
+      "id": "K14.001",
+      "layer": "SPLIT",
+      "matrix": "AB05a",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "empty and present collapse to same fact"
+    },
+    {
+      "changes": {
+        "direct": "EMPTY"
+      },
+      "contract": [
+        "9K.7"
+      ],
+      "expected": [
+        "BLOCK"
+      ],
+      "expected_codes": [],
+      "family": "K14",
+      "fixture": "D",
+      "id": "K14.002",
+      "layer": "SPLIT",
+      "matrix": "AB05a",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "empty and present collapse to same fact"
+    },
+    {
+      "changes": {
+        "direct": "PRESENT"
+      },
+      "contract": [
+        "9K.7"
+      ],
+      "expected": [
+        "BLOCK"
+      ],
+      "expected_codes": [],
+      "family": "K14",
+      "fixture": "D",
+      "id": "K14.003",
+      "layer": "SPLIT",
+      "matrix": "AB05a",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "empty and present collapse to same fact"
+    },
+    {
+      "changes": {
+        "direct": "UNKNOWN"
+      },
+      "contract": [
+        "9K.7"
+      ],
+      "expected": [
+        "BLOCK"
+      ],
+      "expected_codes": [],
+      "family": "K14",
+      "fixture": "D",
+      "id": "K14.004",
+      "layer": "SPLIT",
+      "matrix": "AB05a",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "empty and present collapse to same fact"
+    },
+    {
+      "changes": {
+        "lockout": true
+      },
+      "contract": [
+        "S5",
+        "L07"
+      ],
+      "expected": [
+        "S5",
+        "ALERT",
+        "PROPOSED"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K15",
+      "fixture": "I",
+      "id": "K15.001",
+      "layer": "POLICY",
+      "matrix": "AB04c",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "lockout policy and alert authority pending"
+    },
+    {
+      "changes": {
+        "approval_unused": false,
+        "earliest": 15,
+        "latest": 15
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8",
+        "NO_LOOKUP"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K16",
+      "fixture": "F",
+      "id": "K16.001",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "expiry before consumption"
+    },
+    {
+      "changes": {
+        "approval_unused": false,
+        "earliest": 20,
+        "latest": 20
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7",
+        "NO_LOOKUP"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K16",
+      "fixture": "F",
+      "id": "K16.002",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "expiry before consumption"
+    },
+    {
+      "changes": {
+        "resolved": "UNKNOWN"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K17",
+      "fixture": "F",
+      "id": "K17.001",
+      "layer": "MODEL",
+      "matrix": "AB01d",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "uncertain outcome vs history"
+    },
+    {
+      "changes": {
+        "end": 15,
+        "history": false,
+        "resolved": "UNKNOWN"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K17",
+      "fixture": "F",
+      "id": "K17.002",
+      "layer": "MODEL",
+      "matrix": "AB01d",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "uncertain outcome vs history"
+    },
+    {
+      "changes": {
+        "dependency": false
+      },
+      "contract": [
+        "S6"
+      ],
+      "expected": [
+        "S6",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "UNREADY"
+      ],
+      "family": "K18",
+      "fixture": "I",
+      "id": "K18.001",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "raw conversion and error sanitization pending"
+    },
+    {
+      "changes": {
+        "projection": "MALFORMED"
+      },
+      "contract": [
+        "S1"
+      ],
+      "expected": [
+        "S1",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K18",
+      "fixture": "I",
+      "id": "K18.002",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "raw conversion and error sanitization pending"
+    },
+    {
+      "changes": {
+        "duplicate": "operation"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K19",
+      "fixture": "F",
+      "id": "K19.001",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "duplicate envelope cannot survive typed construction"
+    },
+    {
+      "changes": {
+        "revision": true
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K19",
+      "fixture": "F",
+      "id": "K19.002",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "duplicate envelope cannot survive typed construction"
+    },
+    {
+      "changes": {
+        "authenticated": false,
+        "history": "STALE"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K19",
+      "fixture": "F",
+      "id": "K19.003",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "duplicate envelope cannot survive typed construction"
+    },
+    {
+      "changes": {
+        "approval_unused": "UNKNOWN",
+        "end": 15
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K20",
+      "fixture": "F",
+      "id": "K20.001",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "unknown consumption vs time"
+    },
+    {
+      "changes": {
+        "approval_unused": "UNKNOWN",
+        "end": 20
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K20",
+      "fixture": "F",
+      "id": "K20.002",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "unknown consumption vs time"
+    },
+    {
+      "changes": {
+        "clone": true,
+        "continuity": false,
+        "request": "MALFORMED"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K21",
+      "fixture": "F",
+      "id": "K21.001",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "malformed envelope and clone need adapter"
+    },
+    {
+      "changes": {
+        "attested": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K21",
+      "fixture": "F",
+      "id": "K21.002",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "malformed envelope and clone need adapter"
+    },
+    {
+      "changes": {
+        "grant": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K21",
+      "fixture": "F",
+      "id": "K21.003",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "malformed envelope and clone need adapter"
+    },
+    {
+      "changes": {
+        "writer": "AMBIGUOUS"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K22",
+      "fixture": "F",
+      "id": "K22.001",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "writer and exclusivity are separate"
+    },
+    {
+      "changes": {
+        "exclusive": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K22",
+      "fixture": "F",
+      "id": "K22.002",
+      "layer": "MODEL",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "writer and exclusivity are separate"
+    },
+    {
+      "changes": {
+        "approval_unused": false,
+        "end": 15,
+        "grant_purpose": "PROVISION",
+        "not_revoked": false
+      },
+      "contract": [
+        "P6"
+      ],
+      "expected": [
+        "P6"
+      ],
+      "expected_codes": [
+        "DENY_REVOCATION"
+      ],
+      "family": "K23",
+      "fixture": "F",
+      "id": "K23.001",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "add multi-fault fixture"
+    },
+    {
+      "changes": {
+        "approval_unused": false,
+        "end": 15,
+        "grant_purpose": "LOOKUP",
+        "not_revoked": false
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K23",
+      "fixture": "F",
+      "id": "K23.002",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "add multi-fault fixture"
+    },
+    {
+      "changes": {
+        "approval_unused": false,
+        "end": 15,
+        "grant_purpose": "PROVISION",
+        "not_revoked": true
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K23",
+      "fixture": "F",
+      "id": "K23.003",
+      "layer": "MODEL",
+      "matrix": "AB05d",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "add multi-fault fixture"
+    },
+    {
+      "changes": {
+        "operation_unused": "UNKNOWN"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K24",
+      "fixture": "F",
+      "id": "K24.001",
+      "layer": "MODEL",
+      "matrix": "AB07f",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "separate marker from consumption"
+    },
+    {
+      "changes": {
+        "marker": "PRESENT",
+        "operation_unused": "UNKNOWN"
+      },
+      "contract": [
+        "P3"
+      ],
+      "expected": [
+        "P3"
+      ],
+      "expected_codes": [
+        "NO_FRESH_PATH"
+      ],
+      "family": "K24",
+      "fixture": "F",
+      "id": "K24.002",
+      "layer": "MODEL",
+      "matrix": "AB07f",
+      "model_rules": [
+        "P3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "separate marker from consumption"
+    },
+    {
+      "changes": {
+        "inputs_match": false,
+        "operation_unused": "UNKNOWN"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K24",
+      "fixture": "F",
+      "id": "K24.003",
+      "layer": "MODEL",
+      "matrix": "AB07f",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "separate marker from consumption"
+    },
+    {
+      "changes": {
+        "end": 15,
+        "operation_unused": false
+      },
+      "contract": [
+        "P7",
+        "L04"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K25",
+      "fixture": "F",
+      "id": "K25.001",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "compare historical and current revisions"
+    },
+    {
+      "changes": {
+        "execution_expired": true,
+        "read_grant": "MISSING"
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "DENIED"
+      ],
+      "expected_codes": [],
+      "family": "K25",
+      "fixture": "L",
+      "id": "K25.002",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "compare historical and current revisions"
+    },
+    {
+      "changes": {
+        "execution_expired": true,
+        "read_grant": "WRONG_SCOPE"
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "DENIED"
+      ],
+      "expected_codes": [],
+      "family": "K25",
+      "fixture": "L",
+      "id": "K25.003",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "compare historical and current revisions"
+    },
+    {
+      "changes": {
+        "execution_expired": true,
+        "read_grant": "current_exact"
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "BOUNDED"
+      ],
+      "expected_codes": [],
+      "family": "K25",
+      "fixture": "L",
+      "id": "K25.004",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "compare historical and current revisions"
+    },
+    {
+      "changes": {},
+      "contract": [
+        "P9"
+      ],
+      "expected": [
+        "P9"
+      ],
+      "expected_codes": [
+        "CHECK_RESERVATION"
+      ],
+      "family": "K26",
+      "fixture": "F",
+      "id": "K26.001",
+      "layer": "SPLIT",
+      "matrix": "AB01d",
+      "model_rules": [
+        "P9"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "reconnect and lock boundary not observable"
+    },
+    {
+      "changes": {
+        "after": "reconnect",
+        "ledger": "MISSING"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K26",
+      "fixture": "F",
+      "id": "K26.002",
+      "layer": "SPLIT",
+      "matrix": "AB01d",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "reconnect and lock boundary not observable"
+    },
+    {
+      "changes": {
+        "after": "before_reservation",
+        "not_revoked": false
+      },
+      "contract": [
+        "P6"
+      ],
+      "expected": [
+        "P6"
+      ],
+      "expected_codes": [
+        "DENY_REVOCATION"
+      ],
+      "family": "K26",
+      "fixture": "F",
+      "id": "K26.003",
+      "layer": "SPLIT",
+      "matrix": "AB01d",
+      "model_rules": [
+        "P6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "reconnect and lock boundary not observable"
+    },
+    {
+      "changes": {
+        "query": "FAILED",
+        "schema_version": 2
+      },
+      "contract": [
+        "S1"
+      ],
+      "expected": [
+        "S1"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K27",
+      "fixture": "I",
+      "id": "K27.001",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "unavailable represented as Gap"
+    },
+    {
+      "changes": {
+        "current": false,
+        "schema_version": 2
+      },
+      "contract": [
+        "S2"
+      ],
+      "expected": [
+        "S2"
+      ],
+      "expected_codes": [
+        "INCOMPATIBLE"
+      ],
+      "family": "K27",
+      "fixture": "I",
+      "id": "K27.002",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "unavailable represented as Gap"
+    },
+    {
+      "changes": {
+        "current": false
+      },
+      "contract": [
+        "S3"
+      ],
+      "expected": [
+        "S3"
+      ],
+      "expected_codes": [
+        "RECONCILE"
+      ],
+      "family": "K27",
+      "fixture": "P",
+      "id": "K27.003",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "unavailable represented as Gap"
+    },
+    {
+      "changes": {
+        "generation": "MISSING"
+      },
+      "contract": [
+        "S1"
+      ],
+      "expected": [
+        "S1"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K28",
+      "fixture": "I",
+      "id": "K28.001",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "invalid raw tag conversion missing"
+    },
+    {
+      "changes": {
+        "tag": "INVALID"
+      },
+      "contract": [
+        "S1"
+      ],
+      "expected": [
+        "S1"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K28",
+      "fixture": "I",
+      "id": "K28.002",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "invalid raw tag conversion missing"
+    },
+    {
+      "changes": {
+        "tag": "UNKNOWN"
+      },
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K28",
+      "fixture": "I",
+      "id": "K28.003",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "invalid raw tag conversion missing"
+    },
+    {
+      "changes": {
+        "tag": "ABSENT"
+      },
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K28",
+      "fixture": "I",
+      "id": "K28.004",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "invalid raw tag conversion missing"
+    },
+    {
+      "changes": {
+        "history": false,
+        "tag": "ABSENT"
+      },
+      "contract": [
+        "S3"
+      ],
+      "expected": [
+        "S3"
+      ],
+      "expected_codes": [
+        "RECONCILE"
+      ],
+      "family": "K28",
+      "fixture": "I",
+      "id": "K28.005",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "invalid raw tag conversion missing"
+    },
+    {
+      "changes": {
+        "lockout": true,
+        "monitor": "ok"
+      },
+      "contract": [
+        "S5",
+        "L07"
+      ],
+      "expected": [
+        "S5",
+        "PROPOSED",
+        "ALERT"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K29",
+      "fixture": "I",
+      "id": "K29.001",
+      "layer": "POLICY",
+      "matrix": "AB04c",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "monitor escalation outside API, approval pending"
+    },
+    {
+      "changes": {
+        "lockout": true,
+        "monitor": "failed"
+      },
+      "contract": [
+        "S5",
+        "L07"
+      ],
+      "expected": [
+        "S5",
+        "PROPOSED",
+        "ESCALATE"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K29",
+      "fixture": "I",
+      "id": "K29.002",
+      "layer": "POLICY",
+      "matrix": "AB04c",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "monitor escalation outside API, approval pending"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "query": "FAILED",
+        "repeat": 2
+      },
+      "contract": [
+        "S1",
+        "L08"
+      ],
+      "expected": [
+        "S1",
+        "HTTP503",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.001",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": false,
+        "query": "FAILED",
+        "repeat": 2
+      },
+      "contract": [
+        "S1",
+        "L08"
+      ],
+      "expected": [
+        "S1",
+        "HTTP503",
+        "NOT_LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.002",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "repeat": 2,
+        "schema_version": 2
+      },
+      "contract": [
+        "S2",
+        "L08"
+      ],
+      "expected": [
+        "S2",
+        "HTTP503",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "INCOMPATIBLE"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.003",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": false,
+        "repeat": 2,
+        "schema_version": 2
+      },
+      "contract": [
+        "S2",
+        "L08"
+      ],
+      "expected": [
+        "S2",
+        "HTTP503",
+        "NOT_LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "INCOMPATIBLE"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.004",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "current": false,
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "repeat": 2
+      },
+      "contract": [
+        "S3",
+        "L08"
+      ],
+      "expected": [
+        "S3",
+        "HTTP503",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "RECONCILE"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.005",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "current": false,
+        "exception": "SYNTH_ERR",
+        "process": false,
+        "repeat": 2
+      },
+      "contract": [
+        "S3",
+        "L08"
+      ],
+      "expected": [
+        "S3",
+        "HTTP503",
+        "NOT_LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "RECONCILE"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.006",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "repeat": 2,
+        "tag": "ABSENT"
+      },
+      "contract": [
+        "S4",
+        "L08"
+      ],
+      "expected": [
+        "S4",
+        "HTTP503",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.007",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": false,
+        "repeat": 2,
+        "tag": "ABSENT"
+      },
+      "contract": [
+        "S4",
+        "L08"
+      ],
+      "expected": [
+        "S4",
+        "HTTP503",
+        "NOT_LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.008",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "repeat": 2
+      },
+      "contract": [
+        "S5",
+        "L08"
+      ],
+      "expected": [
+        "S5",
+        "HTTP200",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.009",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": false,
+        "repeat": 2
+      },
+      "contract": [
+        "S5",
+        "L08"
+      ],
+      "expected": [
+        "S5",
+        "HTTP503",
+        "NOT_LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.010",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "dependency": false,
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "repeat": 2
+      },
+      "contract": [
+        "S6",
+        "L08"
+      ],
+      "expected": [
+        "S6",
+        "HTTP503",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "UNREADY"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.011",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "dependency": false,
+        "exception": "SYNTH_ERR",
+        "process": false,
+        "repeat": 2
+      },
+      "contract": [
+        "S6",
+        "L08"
+      ],
+      "expected": [
+        "S6",
+        "HTTP503",
+        "NOT_LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "UNREADY"
+      ],
+      "family": "K30",
+      "fixture": "I",
+      "id": "K30.012",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no response builder, correlation ID or events"
+    },
+    {
+      "changes": {
+        "inherited": "EMPTY"
+      },
+      "contract": [
+        "9K.7"
+      ],
+      "expected": [
+        "BLOCK"
+      ],
+      "expected_codes": [],
+      "family": "K31",
+      "fixture": "D",
+      "id": "K31.001",
+      "layer": "SPLIT",
+      "matrix": "AB05a",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "inherited and masked absence supplied by resolver"
+    },
+    {
+      "changes": {
+        "masked": "PRESENT"
+      },
+      "contract": [
+        "9K.7"
+      ],
+      "expected": [
+        "BLOCK"
+      ],
+      "expected_codes": [],
+      "family": "K31",
+      "fixture": "D",
+      "id": "K31.002",
+      "layer": "SPLIT",
+      "matrix": "AB05a",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "inherited and masked absence supplied by resolver"
+    },
+    {
+      "changes": {
+        "resolved": "UNKNOWN"
+      },
+      "contract": [
+        "9K.7"
+      ],
+      "expected": [
+        "BLOCK"
+      ],
+      "expected_codes": [],
+      "family": "K31",
+      "fixture": "D",
+      "id": "K31.003",
+      "layer": "SPLIT",
+      "matrix": "AB05a",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "inherited and masked absence supplied by resolver"
+    },
+    {
+      "changes": {},
+      "contract": [
+        "9K.7"
+      ],
+      "expected": [
+        "CLEAR"
+      ],
+      "expected_codes": [],
+      "family": "K31",
+      "fixture": "D",
+      "id": "K31.004",
+      "layer": "SPLIT",
+      "matrix": "AB05a",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "inherited and masked absence supplied by resolver"
+    },
+    {
+      "changes": {
+        "failed_replica": "a"
+      },
+      "contract": [
+        "S5",
+        "S1"
+      ],
+      "expected": [
+        "S5",
+        "S1",
+        "LIVE",
+        "NO_PROVISION"
+      ],
+      "expected_codes": [
+        "READY",
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K32",
+      "fixture": "I",
+      "id": "K32.001",
+      "layer": "MODEL",
+      "matrix": "AB06a",
+      "model_rules": [
+        "S5",
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "swap failed synthetic replica"
+    },
+    {
+      "changes": {
+        "failed_replica": "b"
+      },
+      "contract": [
+        "S5",
+        "S1"
+      ],
+      "expected": [
+        "S5",
+        "S1",
+        "LIVE",
+        "NO_PROVISION"
+      ],
+      "expected_codes": [
+        "READY",
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K32",
+      "fixture": "I",
+      "id": "K32.002",
+      "layer": "MODEL",
+      "matrix": "AB06a",
+      "model_rules": [
+        "S5",
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "swap failed synthetic replica"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "missing_receipt"
+      },
+      "contract": [
+        "P2",
+        "S3"
+      ],
+      "expected": [
+        "P2",
+        "S3",
+        "STOP"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K33",
+      "fixture": "H",
+      "id": "K33.001",
+      "layer": "SPLIT",
+      "matrix": "AB08e",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "receipt and lag summarized upstream"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "unknown_lag"
+      },
+      "contract": [
+        "P2",
+        "S3"
+      ],
+      "expected": [
+        "P2",
+        "S3",
+        "STOP"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K33",
+      "fixture": "H",
+      "id": "K33.002",
+      "layer": "SPLIT",
+      "matrix": "AB08e",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "receipt and lag summarized upstream"
+    },
+    {
+      "changes": {
+        "fenced": false
+      },
+      "contract": [
+        "P2",
+        "S3"
+      ],
+      "expected": [
+        "P2",
+        "S3"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K34",
+      "fixture": "H",
+      "id": "K34.001",
+      "layer": "SPLIT",
+      "matrix": "AB08f",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no physical writer fencing"
+    },
+    {
+      "changes": {
+        "fenced": false,
+        "query": "FAILED"
+      },
+      "contract": [
+        "P2",
+        "S1"
+      ],
+      "expected": [
+        "P2",
+        "S1"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K34",
+      "fixture": "H",
+      "id": "K34.002",
+      "layer": "SPLIT",
+      "matrix": "AB08f",
+      "model_rules": [
+        "P2",
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no physical writer fencing"
+    },
+    {
+      "changes": {
+        "clone": true,
+        "copied_approval": true,
+        "revision": 1,
+        "state": "PENDING"
+      },
+      "contract": [
+        "P2",
+        "S3"
+      ],
+      "expected": [
+        "P2",
+        "S3",
+        "DENY_INIT"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K35",
+      "fixture": "H",
+      "id": "K35.001",
+      "layer": "SPLIT",
+      "matrix": "AB08g",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "restore evidence external"
+    },
+    {
+      "changes": {},
+      "contract": [
+        "P9"
+      ],
+      "expected": [
+        "P9"
+      ],
+      "expected_codes": [
+        "CHECK_RESERVATION"
+      ],
+      "family": "K36",
+      "fixture": "F",
+      "id": "K36.001",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P9"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no reconnect hook in classifier"
+    },
+    {
+      "changes": {
+        "generation_changed": true,
+        "history": "UNKNOWN"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2",
+        "DISCARD"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K36",
+      "fixture": "F",
+      "id": "K36.002",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no reconnect hook in classifier"
+    },
+    {
+      "changes": {
+        "request": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K37",
+      "fixture": "F",
+      "id": "K37.001",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "missing request ID fails before assessment"
+    },
+    {
+      "changes": {
+        "operation_unused": false,
+        "request": "r2"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K37",
+      "fixture": "F",
+      "id": "K37.002",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "missing request ID fails before assessment"
+    },
+    {
+      "changes": {
+        "request": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.001",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "request": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.002",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "operation": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.003",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "operation": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.004",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "approval": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.005",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "approval": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.006",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "purpose": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.007",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "purpose": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.008",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "executor": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.009",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "executor": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.010",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "cluster": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.011",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "cluster": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.012",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "database": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.013",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "database": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.014",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "schema": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.015",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "schema": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.016",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "volume": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.017",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "volume": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.018",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "installation": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.019",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "installation": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.020",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "revision": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.021",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "revision": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.022",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "authenticated": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.023",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "authenticated": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.024",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "duty": "MISSING"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.025",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "duty": "UNKNOWN"
+      },
+      "contract": [
+        "P1"
+      ],
+      "expected": [
+        "P1"
+      ],
+      "expected_codes": [
+        "DENY_CALLER"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.026",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "writer": "MISSING"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.027",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "writer": "UNKNOWN"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.028",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "continuity": "MISSING"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.029",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "continuity": "UNKNOWN"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.030",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "history": "MISSING"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.031",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "history": "UNKNOWN"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.032",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "fence": "MISSING"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.033",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "fence": "UNKNOWN"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.034",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "ledger": "MISSING"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.035",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "ledger": "UNKNOWN"
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.036",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "attested": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.037",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "attested": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.038",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "exclusive": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.039",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "exclusive": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.040",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "reviewed": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.041",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "reviewed": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.042",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "limits": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.043",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "limits": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.044",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "complete": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.045",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "complete": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.046",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "marker": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.047",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "marker": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.048",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "legacy": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.049",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "legacy": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.050",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "prior": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.051",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "prior": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.052",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "lockout": "MISSING"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.053",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "lockout": "UNKNOWN"
+      },
+      "contract": [
+        "P4"
+      ],
+      "expected": [
+        "P4"
+      ],
+      "expected_codes": [
+        "DENY_EVIDENCE"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.054",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "grant": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.055",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "grant": "UNKNOWN"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.056",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "origin": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.057",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "origin": "UNKNOWN"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.058",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "issuer": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.059",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "issuer": "UNKNOWN"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.060",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "issuer_allowed": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.061",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "issuer_allowed": "UNKNOWN"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.062",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "executor_allowed": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.063",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "executor_allowed": "UNKNOWN"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.064",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "inputs_match": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.065",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "inputs_match": "UNKNOWN"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.066",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "binding": "MISSING"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.067",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "binding": "UNKNOWN"
+      },
+      "contract": [
+        "P5"
+      ],
+      "expected": [
+        "P5"
+      ],
+      "expected_codes": [
+        "DENY_BINDING"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.068",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "not_revoked": "MISSING"
+      },
+      "contract": [
+        "P6"
+      ],
+      "expected": [
+        "P6"
+      ],
+      "expected_codes": [
+        "DENY_REVOCATION"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.069",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "not_revoked": "UNKNOWN"
+      },
+      "contract": [
+        "P6"
+      ],
+      "expected": [
+        "P6"
+      ],
+      "expected_codes": [
+        "DENY_REVOCATION"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.070",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "start": "MISSING"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.071",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "start": "UNKNOWN"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.072",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "end": "MISSING"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.073",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "end": "UNKNOWN"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.074",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "earliest": "MISSING"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.075",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "earliest": "UNKNOWN"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.076",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "latest": "MISSING"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.077",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "latest": "UNKNOWN"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.078",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "clock": "MISSING"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.079",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "clock": "UNKNOWN"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.080",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "within_limits": "MISSING"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.081",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "within_limits": "UNKNOWN"
+      },
+      "contract": [
+        "P7"
+      ],
+      "expected": [
+        "P7"
+      ],
+      "expected_codes": [
+        "DENY_TIME"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.082",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P7"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "approval_unused": "MISSING"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.083",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "approval_unused": "UNKNOWN"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.084",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "operation_unused": "MISSING"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.085",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "operation_unused": "UNKNOWN"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.086",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "resolved": "MISSING"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.087",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "resolved": "UNKNOWN"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.088",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {},
+      "contract": [
+        "P9"
+      ],
+      "expected": [
+        "P9"
+      ],
+      "expected_codes": [
+        "CHECK_RESERVATION"
+      ],
+      "family": "K38",
+      "fixture": "F",
+      "id": "K38.089",
+      "layer": "SPLIT",
+      "matrix": "AB05b",
+      "model_rules": [
+        "P9"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "required typed fields cannot all be omitted"
+    },
+    {
+      "changes": {
+        "inputs_match": false,
+        "marker": "PRESENT"
+      },
+      "contract": [
+        "P3",
+        "L04"
+      ],
+      "expected": [
+        "P3",
+        "DENIED"
+      ],
+      "expected_codes": [
+        "NO_FRESH_PATH"
+      ],
+      "family": "K39",
+      "fixture": "FL",
+      "id": "K39.001",
+      "layer": "MODEL",
+      "matrix": "AB07f",
+      "model_rules": [
+        "P3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "separate lookup and mutation"
+    },
+    {
+      "changes": {
+        "inputs_match": true,
+        "marker": "PRESENT"
+      },
+      "contract": [
+        "P3",
+        "L04"
+      ],
+      "expected": [
+        "P3",
+        "BOUNDED"
+      ],
+      "expected_codes": [
+        "NO_FRESH_PATH"
+      ],
+      "family": "K39",
+      "fixture": "FL",
+      "id": "K39.002",
+      "layer": "MODEL",
+      "matrix": "AB07f",
+      "model_rules": [
+        "P3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "separate lookup and mutation"
+    },
+    {
+      "changes": {
+        "read_grant": "MISSING",
+        "record": "completed"
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "DENIED"
+      ],
+      "expected_codes": [],
+      "family": "K40",
+      "fixture": "L",
+      "id": "K40.001",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "uniform refusal"
+    },
+    {
+      "changes": {
+        "read_grant": "WRONG_SCOPE",
+        "record": "completed"
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "DENIED"
+      ],
+      "expected_codes": [],
+      "family": "K40",
+      "fixture": "L",
+      "id": "K40.002",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "uniform refusal"
+    },
+    {
+      "changes": {
+        "read_grant": "MISSING",
+        "record": "absent"
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "DENIED"
+      ],
+      "expected_codes": [],
+      "family": "K40",
+      "fixture": "L",
+      "id": "K40.003",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "uniform refusal"
+    },
+    {
+      "changes": {
+        "read_grant": "WRONG_SCOPE",
+        "record": "absent"
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "DENIED"
+      ],
+      "expected_codes": [],
+      "family": "K40",
+      "fixture": "L",
+      "id": "K40.004",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "uniform refusal"
+    },
+    {
+      "changes": {
+        "execution_expired": true
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "BOUNDED"
+      ],
+      "expected_codes": [],
+      "family": "K40",
+      "fixture": "L",
+      "id": "K40.005",
+      "layer": "MODEL",
+      "matrix": "AB07e",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "uniform refusal"
+    },
+    {
+      "changes": {},
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "RECHECK"
+      ],
+      "expected_codes": [],
+      "family": "K41",
+      "fixture": "R",
+      "id": "K41.001",
+      "layer": "MODEL",
+      "matrix": "AB07g",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "confirmed abort and budget"
+    },
+    {
+      "changes": {
+        "remaining": 0
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "STOP"
+      ],
+      "expected_codes": [],
+      "family": "K41",
+      "fixture": "R",
+      "id": "K41.002",
+      "layer": "MODEL",
+      "matrix": "AB07g",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "confirmed abort and budget"
+    },
+    {
+      "changes": {
+        "not_revoked": false
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "STOP"
+      ],
+      "expected_codes": [],
+      "family": "K41",
+      "fixture": "R",
+      "id": "K41.003",
+      "layer": "MODEL",
+      "matrix": "AB07g",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "confirmed abort and budget"
+    },
+    {
+      "changes": {
+        "deadline": 15
+      },
+      "contract": [
+        "L04"
+      ],
+      "expected": [
+        "STOP"
+      ],
+      "expected_codes": [],
+      "family": "K41",
+      "fixture": "R",
+      "id": "K41.004",
+      "layer": "MODEL",
+      "matrix": "AB07g",
+      "model_rules": [],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "confirmed abort and budget"
+    },
+    {
+      "changes": {
+        "lost_reply": true,
+        "resolved": "UNKNOWN"
+      },
+      "contract": [
+        "P8"
+      ],
+      "expected": [
+        "P8",
+        "STOP"
+      ],
+      "expected_codes": [
+        "STATUS_ONLY"
+      ],
+      "family": "K42",
+      "fixture": "F",
+      "id": "K42.001",
+      "layer": "MODEL",
+      "matrix": "AB07c",
+      "model_rules": [
+        "P8"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "contradictory history supplied independently"
+    },
+    {
+      "changes": {
+        "acknowledged": true,
+        "history": false
+      },
+      "contract": [
+        "P2"
+      ],
+      "expected": [
+        "P2",
+        "STOP"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE"
+      ],
+      "family": "K42",
+      "fixture": "F",
+      "id": "K42.002",
+      "layer": "MODEL",
+      "matrix": "AB07c",
+      "model_rules": [
+        "P2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "contradictory history supplied independently"
+    },
+    {
+      "changes": {
+        "tag": "ABSENT"
+      },
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K43",
+      "fixture": "I",
+      "id": "K43.001",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "missing tag and lifecycle field need adapter"
+    },
+    {
+      "changes": {
+        "tag": "MISSING"
+      },
+      "contract": [
+        "S1"
+      ],
+      "expected": [
+        "S1"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K43",
+      "fixture": "I",
+      "id": "K43.002",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "missing tag and lifecycle field need adapter"
+    },
+    {
+      "changes": {
+        "lifecycle": "MISSING"
+      },
+      "contract": [
+        "S1"
+      ],
+      "expected": [
+        "S1"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K43",
+      "fixture": "I",
+      "id": "K43.003",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "missing tag and lifecycle field need adapter"
+    },
+    {
+      "changes": {
+        "query": "FAILED"
+      },
+      "contract": [
+        "S1"
+      ],
+      "expected": [
+        "S1"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K43",
+      "fixture": "I",
+      "id": "K43.004",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "missing tag and lifecycle field need adapter"
+    },
+    {
+      "changes": {
+        "history": false,
+        "prior": true,
+        "tag": "ABSENT"
+      },
+      "contract": [
+        "S3"
+      ],
+      "expected": [
+        "S3"
+      ],
+      "expected_codes": [
+        "RECONCILE"
+      ],
+      "family": "K44",
+      "fixture": "I",
+      "id": "K44.001",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "unsupported version wins over stale"
+    },
+    {
+      "changes": {
+        "tag": "UNKNOWN"
+      },
+      "contract": [
+        "S4"
+      ],
+      "expected": [
+        "S4"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K44",
+      "fixture": "I",
+      "id": "K44.002",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "unsupported version wins over stale"
+    },
+    {
+      "changes": {
+        "current": false,
+        "lifecycle": 2
+      },
+      "contract": [
+        "S2"
+      ],
+      "expected": [
+        "S2"
+      ],
+      "expected_codes": [
+        "INCOMPATIBLE"
+      ],
+      "family": "K44",
+      "fixture": "I",
+      "id": "K44.003",
+      "layer": "MODEL",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S2"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "unsupported version wins over stale"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "query": "FAILED",
+        "repeat": 2
+      },
+      "contract": [
+        "S1",
+        "L08"
+      ],
+      "expected": [
+        "S1",
+        "HTTP503",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "STATUS_UNAVAILABLE"
+      ],
+      "family": "K45",
+      "fixture": "I",
+      "id": "K45.001",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S1"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "proposed HTTP bodies and event pairing absent"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "repeat": 2
+      },
+      "contract": [
+        "S5",
+        "L08"
+      ],
+      "expected": [
+        "S5",
+        "HTTP200",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K45",
+      "fixture": "I",
+      "id": "K45.002",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "proposed HTTP bodies and event pairing absent"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": false,
+        "repeat": 2
+      },
+      "contract": [
+        "S5",
+        "L08"
+      ],
+      "expected": [
+        "S5",
+        "HTTP503",
+        "NOT_LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K45",
+      "fixture": "I",
+      "id": "K45.003",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "proposed HTTP bodies and event pairing absent"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "exception": "SYNTH_ERR",
+        "process": "UNKNOWN",
+        "repeat": 2
+      },
+      "contract": [
+        "S5",
+        "L08"
+      ],
+      "expected": [
+        "S5",
+        "HTTP503",
+        "NOT_LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "READY"
+      ],
+      "family": "K45",
+      "fixture": "I",
+      "id": "K45.004",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "proposed HTTP bodies and event pairing absent"
+    },
+    {
+      "changes": {
+        "caller_id": "SYNTH_ID",
+        "dependency": false,
+        "exception": "SYNTH_ERR",
+        "process": true,
+        "repeat": 2
+      },
+      "contract": [
+        "S6",
+        "L08"
+      ],
+      "expected": [
+        "S6",
+        "HTTP503",
+        "LIVE",
+        "REDACT"
+      ],
+      "expected_codes": [
+        "UNREADY"
+      ],
+      "family": "K45",
+      "fixture": "I",
+      "id": "K45.005",
+      "layer": "SPLIT",
+      "matrix": "AB04b",
+      "model_rules": [
+        "S6"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "proposed HTTP bodies and event pairing absent"
+    },
+    {
+      "changes": {
+        "initialization_grant": "MISSING"
+      },
+      "contract": [
+        "S4",
+        "AB01c"
+      ],
+      "expected": [
+        "DENY_INIT",
+        "S4",
+        "PRESERVE"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K46",
+      "fixture": "P",
+      "id": "K46.001",
+      "layer": "SPLIT",
+      "matrix": "AB01c",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no durable event or consumption observation"
+    },
+    {
+      "changes": {
+        "initialization_grant": "PROVISION"
+      },
+      "contract": [
+        "S4",
+        "AB01c"
+      ],
+      "expected": [
+        "DENY_INIT",
+        "S4",
+        "PRESERVE"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K46",
+      "fixture": "P",
+      "id": "K46.002",
+      "layer": "SPLIT",
+      "matrix": "AB01c",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "no durable event or consumption observation"
+    },
+    {
+      "changes": {
+        "now": 20
+      },
+      "contract": [
+        "S4",
+        "AB01c"
+      ],
+      "expected": [
+        "DENY_INIT",
+        "S4",
+        "PRESERVE"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K47",
+      "fixture": "P",
+      "id": "K47.001",
+      "layer": "SPLIT",
+      "matrix": "AB01c",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "expiry and revision testable, persistence external"
+    },
+    {
+      "changes": {
+        "now": 21
+      },
+      "contract": [
+        "S4",
+        "AB01c"
+      ],
+      "expected": [
+        "DENY_INIT",
+        "S4",
+        "PRESERVE"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K47",
+      "fixture": "P",
+      "id": "K47.002",
+      "layer": "SPLIT",
+      "matrix": "AB01c",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "expiry and revision testable, persistence external"
+    },
+    {
+      "changes": {
+        "grant_revision": 2
+      },
+      "contract": [
+        "S4",
+        "AB01c"
+      ],
+      "expected": [
+        "DENY_INIT",
+        "S4",
+        "PRESERVE"
+      ],
+      "expected_codes": [
+        "NOT_INITIALIZED"
+      ],
+      "family": "K47",
+      "fixture": "P",
+      "id": "K47.003",
+      "layer": "SPLIT",
+      "matrix": "AB01c",
+      "model_rules": [
+        "S4"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "expiry and revision testable, persistence external"
+    },
+    {
+      "changes": {
+        "fenced": false,
+        "new_primary_reachable": true
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3",
+        "BLOCK_BOTH"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K48",
+      "fixture": "H",
+      "id": "K48.001",
+      "layer": "SPLIT",
+      "matrix": "AB08f",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "two-writer exclusion external"
+    },
+    {
+      "changes": {
+        "fenced": "UNKNOWN",
+        "new_primary_reachable": true
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3",
+        "BLOCK_BOTH"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K48",
+      "fixture": "H",
+      "id": "K48.002",
+      "layer": "SPLIT",
+      "matrix": "AB08f",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "two-writer exclusion external"
+    },
+    {
+      "changes": {},
+      "contract": [
+        "P3",
+        "S5",
+        "L09"
+      ],
+      "expected": [
+        "P3",
+        "S5"
+      ],
+      "expected_codes": [
+        "NO_FRESH_PATH",
+        "READY"
+      ],
+      "family": "K49",
+      "fixture": "H",
+      "id": "K49.001",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P3",
+        "S5"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "independent HA confirmations aggregated"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "old_writer_fenced"
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K49",
+      "fixture": "H",
+      "id": "K49.002",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "independent HA confirmations aggregated"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "authoritative_generation"
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K49",
+      "fixture": "H",
+      "id": "K49.003",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "independent HA confirmations aggregated"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "durability"
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K49",
+      "fixture": "H",
+      "id": "K49.004",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "independent HA confirmations aggregated"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "receipt"
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K49",
+      "fixture": "H",
+      "id": "K49.005",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "independent HA confirmations aggregated"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "event"
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K49",
+      "fixture": "H",
+      "id": "K49.006",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "independent HA confirmations aggregated"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "revision"
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K49",
+      "fixture": "H",
+      "id": "K49.007",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "independent HA confirmations aggregated"
+    },
+    {
+      "changes": {
+        "missing_confirmation": "independent_history"
+      },
+      "contract": [
+        "P2",
+        "S3",
+        "L09"
+      ],
+      "expected": [
+        "P2",
+        "S3"
+      ],
+      "expected_codes": [
+        "HOLD_SCOPE",
+        "RECONCILE"
+      ],
+      "family": "K49",
+      "fixture": "H",
+      "id": "K49.008",
+      "layer": "SPLIT",
+      "matrix": "AB08d",
+      "model_rules": [
+        "P2",
+        "S3"
+      ],
+      "prohibit": "NO_EFFECTS",
+      "status": "NOT RUN",
+      "supplement": "independent HA confirmations aggregated"
+    }
+  ]
+}

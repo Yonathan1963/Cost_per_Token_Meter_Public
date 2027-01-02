@@ -1,0 +1,100 @@
+function Invoke-CtmHA066b {
+    param([switch]$Apply)
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','--request-timeout=20s')
+    function Get-CtmWorkerSnapshot {
+        $raw = & kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Read failed $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    function Test-CtmReadyCondition($obj) {
+        return (!$obj.metadata.deletionTimestamp -and @($obj.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }).Count -eq 1)
+    }
+    Write-Host "HA-06.6b | PREFLIGHT | $([DateTime]::UtcNow.ToString('o'))"
+    $raw = docker --context desktop-linux container inspect desktop-worker
+    if ($LASTEXITCODE -ne 0) { throw 'Worker inspection failed' }
+    $w = (ConvertFrom-Json -InputObject ($raw -join "`n"))[0]
+    $mount = @($w.Mounts | Where-Object { $_.Destination -eq '/var' -and $_.Type -eq 'volume' -and $_.RW })
+    Write-Host "Worker=$($w.Name) ID=$($w.Id) Status=$($w.State.Status) Volume=$($mount.Name)"
+    if ($w.Id -ne '77c7111e823e30b850859de07cd8d278ff543bdaec1ee37bf01d980e85034bb1' -or
+        $w.Name -ne '/desktop-worker' -or $w.State.Status -ne 'running' -or $w.HostConfig.AutoRemove -or
+        $mount.Count -ne 1 -or $mount[0].Name -ne 'e1330d18456cd764802d2e1ada38603fa481e3558aa849dc092053db1a19f91b') { throw 'Review worker or volume' }
+    $nodes = (Get-CtmWorkerSnapshot nodes).items
+    foreach ($n in 'desktop-control-plane','desktop-worker','desktop-worker2','desktop-worker3') {
+        $node = @($nodes | Where-Object { $_.metadata.name -eq $n })
+        if ($node.Count -ne 1 -or !(Test-CtmReadyCondition $node[0])) { throw "Check $n" }
+    }
+    $prefix = 'cnpg-cloudnative-pg-5d5f685494-'
+    $ids = @{'6kt49'='ade40ebf-4f81-44dd-89f1-7b93cb6d99bf';'246bc'='54ce8a42-dd38-4c1e-aa45-f4cf5fac2e1e';'h5zrp'='5d2da8e0-5e41-4617-996f-ef3a14e089cd'}
+    $all = (Get-CtmWorkerSnapshot pods -A).items
+    $onNode = @($all | Where-Object { $_.spec.nodeName -eq 'desktop-worker' -and $_.status.phase -notin @('Succeeded','Failed') })
+    foreach ($p in $onNode) { Write-Host "$($p.metadata.namespace)/$($p.metadata.name)" }
+    $names = @($onNode | ForEach-Object { "$($_.metadata.namespace)/$($_.metadata.name)" } | Sort-Object)
+    if (($names -join ',') -cnotmatch '^cnpg-system/cnpg-cloudnative-pg-5d5f685494-6kt49,ctm-db-lab/ctm-pg-1,kube-system/kindnet-[a-z0-9]+,kube-system/kube-proxy-[a-z0-9]+$') { throw 'Review worker workloads' }
+    $i=0
+    foreach ($suffix in '6kt49','246bc','h5zrp') {
+        $worker = @('desktop-worker','desktop-worker2','desktop-worker3')[$i]
+        $i++
+        $op = @($all | Where-Object { $_.metadata.namespace -eq 'cnpg-system' -and $_.metadata.name -eq ($prefix+$suffix) })
+        if ($op.Count -ne 1 -or !(Test-CtmReadyCondition $op[0]) -or $op[0].metadata.uid -ne $ids[$suffix] -or $op[0].spec.nodeName -ne $worker) { throw "Review operator $suffix" }
+        $init = @($op[0].status.initContainerStatuses | Where-Object { $_.name -eq 'ctm-api-tls' })
+        $mgr = @($op[0].status.containerStatuses | Where-Object { $_.name -eq 'manager' })
+        if ($init.Count -ne 1 -or $init[0].state.terminated.exitCode -ne 0 -or $init[0].restartCount -ne 0 -or $mgr.Count -ne 1 -or $mgr[0].restartCount -ne 0) { throw "Baseline changed $suffix" }
+        $pg = @($all | Where-Object { $_.metadata.namespace -eq 'ctm-db-lab' -and $_.metadata.name -eq "ctm-pg-$i" })
+        $role = if ($i -eq 2) { 'primary' } else { 'replica' }
+        if ($pg.Count -ne 1 -or !(Test-CtmReadyCondition $pg[0]) -or $pg[0].spec.nodeName -ne $worker -or $pg[0].metadata.labels.'cnpg.io/instanceRole' -ne $role) { throw "Review ctm-pg-$i" }
+        Write-Host "$worker operator=$suffix ctm-pg-$i $role IP=$($pg[0].status.podIP)"
+    }
+    $budget = Get-CtmWorkerSnapshot pdb cnpg-cloudnative-pg -n cnpg-system
+    if ($budget.spec.minAvailable -ne 2 -or $budget.status.currentHealthy -ne 3 -or $budget.status.disruptionsAllowed -ne 1) { throw 'Review PDB' }
+    $cl = Get-CtmWorkerSnapshot clusters.postgresql.cnpg.io ctm-pg -n ctm-db-lab
+    if ($cl.status.currentPrimary -ne 'ctm-pg-2' -or $cl.status.targetPrimary -ne 'ctm-pg-2' -or $cl.status.readyInstances -ne 3) { throw 'Review cluster' }
+    $sql = "SELECT system_identifier,application_name,pg_wal_lsn_diff(pg_current_wal_lsn(),replay_lsn) FROM pg_control_system() CROSS JOIN pg_stat_replication WHERE NOT pg_is_in_recovery() AND state='streaming' AND sync_state='quorum' ORDER BY application_name;"
+    $rows = @(& kubectl @k -n ctm-db-lab exec ctm-pg-2 -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql)
+    $rc = $LASTEXITCODE
+    $rows
+    if ($rc -ne 0 -or ($rows -join ',') -ne '7719903963431231519|ctm-pg-1|0,7719903963431231519|ctm-pg-3|0') { throw 'Review identity, streams or replay gap' }
+    $lease = Get-CtmWorkerSnapshot lease db9c8771.cnpg.io -n cnpg-system
+    Write-Host "Leader=$($lease.spec.holderIdentity) Renew=$($lease.spec.renewTime)"
+    if ($lease.spec.holderIdentity -notlike ($prefix+'6kt49_*')) { throw 'Leader changed. Review placement.' }
+    $age = ([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse($lease.spec.renewTime)).TotalSeconds
+    if ($age -lt -2 -or $age -gt 10) { throw 'Review lease time' }
+    if (!$Apply) { Write-Host 'PREVIEW OK | no worker stopped'; return }
+    $id = $w.Id
+    $pod = $prefix+'6kt49'
+    $since = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Write-Host "STOP desktop-worker $since | recovery: docker --context desktop-linux start $id"
+    try {
+        docker --context desktop-linux stop --time 30 $id
+        if ($LASTEXITCODE -ne 0) { throw 'Stop failed' }
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($timer.Elapsed.TotalSeconds -lt 55) {
+            kubectl --context docker-desktop --request-timeout=3s -n cnpg-system get lease db9c8771.cnpg.io -o jsonpath='{.spec.holderIdentity}'
+            Write-Host " elapsed=$([int]$timer.Elapsed.TotalSeconds)s"
+            Start-Sleep -Seconds 3
+        }
+    } finally {
+        Write-Host "START $([DateTime]::UtcNow.ToString('o'))"
+        docker --context desktop-linux start $id
+        if ($LASTEXITCODE -ne 0) { throw "Recovery required: docker --context desktop-linux start $id" }
+    }
+    Start-Sleep -Seconds 10
+    $ok=$false
+    for ($i=0; $i -lt 45; $i++) {
+        $p=Get-CtmWorkerSnapshot pod $pod -n cnpg-system
+        if ($p.metadata.uid -ne $ids['6kt49']) { throw 'Pod replaced. Review new UID.' }
+        $a=$p.status.initContainerStatuses[0]
+        $b=$p.status.containerStatuses[0]
+        Write-Host "Init=$($a.restartCount) End=$($a.state.terminated.finishedAt) Manager=$($b.restartCount) Ready=$($b.ready)"
+        if ($a.state.terminated.finishedAt -and ([DateTimeOffset]::Parse($a.state.terminated.finishedAt) -gt [DateTimeOffset]::Parse($since)) -and $b.ready) { $ok=$true; break }
+        Start-Sleep -Seconds 4
+    }
+    kubectl @k -n cnpg-system logs $pod -c ctm-api-tls --timestamps
+    kubectl @k -n cnpg-system logs $pod -c manager --timestamps --since-time=$since | Select-String 'Starting CloudNativePG|unable to start manager|i/o timeout'
+    if ($b.restartCount -gt 1) { kubectl @k -n cnpg-system logs $pod -c manager --previous --timestamps | Select-String "Starting CloudNativePG|unable to start manager|i/o timeout" }
+    kubectl @k get nodes
+    kubectl @k -n cnpg-system get pods,leases,pdb -o wide
+    kubectl cnpg status ctm-pg --context docker-desktop -n ctm-db-lab
+    Write-Host "END HA-06.6b | fresh init finished and manager ready=$ok | review results"
+}
+Invoke-CtmHA066b

@@ -1,0 +1,39 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    function Get-CtmRestartData {
+        $raw = & kubectl --context docker-desktop --request-timeout=15s get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Read failed: $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    $cl = Get-CtmRestartData clusters.postgresql.cnpg.io ctm-pg -n ctm-db-lab
+    $lease = Get-CtmRestartData lease db9c8771.cnpg.io -n cnpg-system
+    Write-Host "Primary=$($cl.status.currentPrimary) Ready=$($cl.status.readyInstances) Operator=$($lease.spec.holderIdentity)"
+    $items = (Get-CtmRestartData pods -A --field-selector 'spec.nodeName=desktop-worker').items
+    foreach ($pod in $items) {
+        if ($pod.metadata.namespace -notin @('ctm-db-lab','cnpg-system','kube-system')) { continue }
+        if ($pod.metadata.name -notmatch '^(ctm-pg-[123]$|cnpg-cloudnative-pg-|kindnet-|kube-proxy-)') { continue }
+        $ns = $pod.metadata.namespace
+        $uid = $pod.metadata.uid
+        Write-Host "`n$ns/$($pod.metadata.name) UID=$uid Created=$($pod.metadata.creationTimestamp) Policy=$($pod.spec.restartPolicy)"
+        $names = @($pod.spec.initContainers | Where-Object { $_ } | ForEach-Object { $_.name })
+        Write-Host "Init names=[$($names -join ',')]"
+        foreach ($group in 'initContainerStatuses','containerStatuses') {
+            foreach ($c in $pod.status.$group) {
+                if (!$c) { continue }
+                $start = $c.state.running.startedAt
+                if (!$start) { $start = $c.state.terminated.startedAt }
+                Write-Host "$group $($c.name) Restarts=$($c.restartCount) Started=$start Finished=$($c.state.terminated.finishedAt) PreviousEnd=$($c.lastState.terminated.finishedAt)"
+            }
+        }
+        $ev = Get-CtmRestartData events -n $ns --field-selector "involvedObject.uid=$uid"
+        $relevant = @($ev.items | Where-Object { $_.reason -in @('SandboxChanged','Started','Killing','BackOff') })
+        Write-Host "Matching events=$($relevant.Count)"
+        foreach ($e in $relevant) {
+            $ts = $e.series.lastObservedTime
+            if (!$ts) { $ts = $e.lastTimestamp }
+            if (!$ts) { $ts = $e.eventTime }
+            Write-Host "$ts $($e.reason) $($e.involvedObject.fieldPath) count=$($e.count)"
+        }
+    }
+    Write-Host 'END HA-06.5r | read only | no worker stopped'
+}

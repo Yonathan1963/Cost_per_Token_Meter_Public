@@ -1,0 +1,15 @@
+HA-07 | Matrix objectives | 6 PASS, 7 FAIL, 1 PARTIAL
+HA-07.1q | Usage overlap | FAIL | Full overlap charged USD 0.20 vs 0.10. Partial charged 0.20 vs 0.15. Independent matched
+HA-07.1s | Ambiguity guard | PASS | Four holds and eight allowed trials. Source attribution remains unresolved
+HA-07.1i | Final line integrity | FAIL | Both operations allowed
+HA-07.1k | Concurrent total | FAIL | Final header 1.00 against lines totaling 2.00
+HA-07.1o1 | Integrity preview | PASS | 11 header and line checks plus nine closure checks passed under rollback
+HA-07.1z1 | Concurrent price | FAIL | Stored 30.10 against reference 35.10
+HA-07.1z15 | Lock ordering | FAIL | Deadlock 40P01 reproduced, control completed
+HA-07.1z32 | Trace stability | FAIL | Live trace changed while header and lines stayed stable
+HA-07.1z36 | Snapshot validation | FAIL | Ten invalid trials passed immediate checks, all rolled back
+HA-07.1z39 | Multi-row guard | PASS | Eight allowed and 16 rejected across SQL and CTM
+HA-07.1z58 | Retry effectiveness | PARTIAL | All 320 succeeded immediately in the z61 rerun. No natural retry observed
+HA-07.1z59 | Controlled timeout | PASS | Four committed retries and four intact drafts
+HA-07.1z60 | Later request | PASS | Four later commits, duplicate calls preserved timestamps and snapshots
+HA-07.1z61 | Final reconciliation | PASS | 31 finals, 31 transitions, 31 snapshots, zero ID differences, all 31 checks passed

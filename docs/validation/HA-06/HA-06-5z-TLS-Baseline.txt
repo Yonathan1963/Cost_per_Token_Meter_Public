@@ -1,0 +1,49 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','--request-timeout=20s','-n','cnpg-system')
+    function Get-CtmBaselineObject {
+        $raw = & kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Read failed $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    $hist = helm history cnpg --kube-context docker-desktop -n cnpg-system -o json
+    if ($LASTEXITCODE -ne 0) { throw 'History failed' }
+    $entries = ConvertFrom-Json -InputObject ($hist -join "`n")
+    $r = $entries | Sort-Object -Property { [int]$_.revision } | Select-Object -Last 1
+    if ($r.revision -ne 4 -or $r.status -ne 'deployed') { throw 'Review revision' }
+    Write-Host "HA-06.5z UTC=$([DateTime]::UtcNow.ToString('o')) Revision=4"
+    $selector = 'app.kubernetes.io/instance=cnpg,app.kubernetes.io/name=cloudnative-pg'
+    $pods = @((Get-CtmBaselineObject pods -l $selector).items | Sort-Object { $_.spec.nodeName })
+    $places = @($pods | ForEach-Object { $_.spec.nodeName })
+    if (($places -join ',') -ne 'desktop-worker,desktop-worker2,desktop-worker3') { throw 'Review placement' }
+    $lease = Get-CtmBaselineObject lease db9c8771.cnpg.io
+    $leader = ($lease.spec.holderIdentity -split '_')[0]
+    Write-Host "Leader=$leader Renew=$($lease.spec.renewTime)"
+    if ($leader -notin @($pods | ForEach-Object { $_.metadata.name })) { throw 'Check leader' }
+    foreach ($p in $pods) {
+        $name = $p.metadata.name
+        $init = @($p.status.initContainerStatuses | Where-Object { $_.name -eq 'ctm-api-tls' })
+        $mgr = @($p.status.containerStatuses | Where-Object { $_.name -eq 'manager' })
+        if ($p.metadata.deletionTimestamp -or $init.Count -ne 1 -or $mgr.Count -ne 1) { throw "Check containers $name" }
+        $end = $init[0].state.terminated
+        $start = $mgr[0].state.running.startedAt
+        Write-Host "$name Node=$($p.spec.nodeName) UID=$($p.metadata.uid)"
+        Write-Host "InitStart=$($end.startedAt) InitFinish=$($end.finishedAt) ManagerStart=$start InitRestarts=$($init[0].restartCount) ManagerRestarts=$($mgr[0].restartCount)"
+        $logs = @(& kubectl @k logs $name -c ctm-api-tls --timestamps)
+        if ($LASTEXITCODE -ne 0) { throw "Logs unavailable $name" }
+        $logs | Where-Object { $_ -cmatch '^\S+ API TLS (OK|retry) ' }
+        $ok = @($logs -cmatch '^\S+ API TLS OK ([1-9]|1[0-5])$')
+        $retry = @($logs -cmatch '^\S+ API TLS retry ')
+        if ($ok.Count -ne 1 -or [int](($ok[0] -split ' ')[-1]) -ne ($retry.Count + 1)) { throw "Review attempts $name" }
+        if ($end.exitCode -ne 0 -or !$mgr[0].ready -or !$start -or !$end.finishedAt -or
+            $init[0].restartCount -ne 0 -or $mgr[0].restartCount -ne 0 -or
+            [DateTimeOffset]::Parse($start) -lt [DateTimeOffset]::Parse($end.finishedAt)) { throw "Review startup $name" }
+        $again = Get-CtmBaselineObject pod $name
+        if ($again.metadata.uid -ne $p.metadata.uid -or $again.metadata.deletionTimestamp) { throw "Pod changed $name" }
+    }
+    kubectl @k get pdb cnpg-cloudnative-pg
+    if ($LASTEXITCODE -ne 0) { throw 'PDB query failed' }
+    kubectl --context docker-desktop -n ctm-db-lab get clusters.postgresql.cnpg.io ctm-pg
+    if ($LASTEXITCODE -ne 0) { throw 'Cluster query failed' }
+    Write-Host 'PASS HA-06.5z | 3 TLS logs verified | no changes' -ForegroundColor Green
+}

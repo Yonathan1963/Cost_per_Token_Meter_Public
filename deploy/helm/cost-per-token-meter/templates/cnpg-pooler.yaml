@@ -1,0 +1,17 @@
+{{- if and (eq .Values.database.mode "cnpg") .Values.database.cnpg.pooler.enabled }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: {{ include "ctm.pgcluster" . }}-pooler-rw
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+spec:
+  cluster:
+    name: {{ include "ctm.pgcluster" . }}
+  instances: {{ .Values.database.cnpg.pooler.instances }}
+  type: rw
+  pgbouncer:
+    poolMode: transaction        # API only; collectors/worker/migrations connect directly
+    parameters:
+      max_client_conn: "1000"
+      default_pool_size: "20"
+{{- end }}

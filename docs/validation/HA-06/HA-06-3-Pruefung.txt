@@ -1,0 +1,41 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+    $k = @('--context','docker-desktop','--namespace','cnpg-system')
+    $raw = kubectl @k get nodes -o json
+    if ($LASTEXITCODE -ne 0) { throw 'Node query failed' }
+    $nodes = ($raw | ConvertFrom-Json).items
+    foreach ($hostName in 'desktop-worker','desktop-worker2','desktop-worker3') {
+        $node = @($nodes | Where-Object { $_.metadata.labels.'kubernetes.io/hostname' -eq $hostName })
+        if ($node.Count -ne 1 -or $node[0].spec.unschedulable -or !($node[0].status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }) -or ($node[0].spec.taints | Where-Object { $_.effect -in @('NoSchedule','NoExecute') })) { throw "Check worker $hostName" }
+        Write-Host "$hostName Ready"
+    }
+    $render = helm template cnpg cnpg/cloudnative-pg --version 0.30.0 --namespace cnpg-system --is-upgrade --values $file
+    if ($LASTEXITCODE -ne 0) { throw 'Helm render failed' }
+    $docs = ($render -join "`n") -split '(?m)^---[ \t]*$'
+    foreach ($kind in 'Deployment','PodDisruptionBudget') {
+        $doc = @($docs | Where-Object { $_ -match "(?m)^kind: $kind[ \t]*$" })
+        if ($doc.Count -ne 1) { throw "Expected one $kind" }
+        $out = $doc[0] | kubectl @k apply --dry-run=server -f - -o json
+        if ($LASTEXITCODE -ne 0) { throw "Server dry run failed: $kind" }
+        $obj = $out | ConvertFrom-Json
+        $s = $obj.spec
+        Write-Host "$kind $($obj.metadata.name) server dry run OK"
+        if ($kind -eq 'Deployment') {
+            $s | Select-Object replicas,strategy | ConvertTo-Json -Depth 6
+            $s.template.spec.affinity | ConvertTo-Json -Depth 12
+            $s.template.spec.containers[0].resources | ConvertTo-Json -Depth 5
+            $labels = $s.template.metadata.labels
+            $rule = $s.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+            $m = $rule.labelSelector.matchLabels
+            if ($obj.metadata.name -ne 'cnpg-cloudnative-pg' -or $s.replicas -ne 3 -or $s.strategy.type -ne 'RollingUpdate' -or $s.strategy.rollingUpdate.maxSurge -ne 0 -or $s.strategy.rollingUpdate.maxUnavailable -ne 1 -or $rule.topologyKey -ne 'kubernetes.io/hostname' -or $m.'app.kubernetes.io/instance' -ne 'cnpg' -or $m.'app.kubernetes.io/name' -ne 'cloudnative-pg' -or $labels.'app.kubernetes.io/name' -ne 'cloudnative-pg' -or $labels.'app.kubernetes.io/instance' -ne 'cnpg' -or '--leader-elect' -notin $s.template.spec.containers[0].args) { throw 'Review deployment' }
+        } else {
+            $s | ConvertTo-Json -Depth 6
+            if ($s.minAvailable -ne 2 -or $null -ne $s.maxUnavailable -or !$s.selector.matchLabels) { throw 'Review PDB' }
+            foreach ($key in $s.selector.matchLabels.PSObject.Properties) {
+                if ($labels.($key.Name) -ne $key.Value) { throw 'Selector mismatch' }
+            }
+        }
+    }
+    Write-Host 'PASS HA-06.3 preview only | no upgrade' -ForegroundColor Green
+}

@@ -1,0 +1,55 @@
+{{- if eq .Values.database.mode "cnpg" }}
+{{- $c := .Values.database.cnpg }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "ctm.pgcluster" . }}
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+spec:
+  instances: {{ $c.instances }}
+  {{- with $c.imageName }}
+  imageName: {{ . }}
+  {{- end }}
+  primaryUpdateStrategy: unsupervised     # switchover instead of restart of the primary
+  primaryUpdateMethod: switchover
+  bootstrap:
+    initdb:
+      database: ctm
+      owner: ctm                          # not a superuser: row-level security applies
+  managed:
+    roles:                                # one account per service; "ctm migrate" sets their rights
+      {{- range $service := list "api" "worker" "collector" }}
+      - name: ctm_{{ $service }}
+        ensure: present
+        login: true
+        superuser: false
+        createdb: false
+        createrole: false
+        bypassrls: false
+        replication: false
+        passwordSecret: { name: {{ include "ctm.pgcluster" $ }}-{{ $service }} }
+      {{- end }}
+  postgresql:
+    parameters: {{- toYaml $c.postgresqlParameters | nindent 6 }}
+    synchronous:
+      method: {{ $c.synchronous.method }}
+      number: {{ $c.synchronous.number }}
+      dataDurability: {{ $c.synchronous.dataDurability }}
+  storage:
+    size: {{ $c.storage.size }}
+    {{- with $c.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  walStorage:
+    size: {{ $c.walStorage.size }}
+    {{- with $c.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  resources: {{- toYaml $c.resources | nindent 4 }}
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: preferred
+  monitoring:
+    enablePodMonitor: {{ $c.monitoring }}
+{{- end }}

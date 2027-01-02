@@ -1,0 +1,198 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $python = $null
+    foreach ($candidate in 'py.exe','python.exe') {
+        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+        if (!$cmd -or $cmd.Source -like '*WindowsApps*') { continue }
+        $flags = @()
+        if ($candidate -eq 'py.exe') { $flags = @('-3') }
+        & $cmd.Source @flags -c "import yaml,sys; print(sys.version.split()[0],yaml.__version__)"
+        if ($LASTEXITCODE -eq 0) { $python = $cmd.Source; break }
+    }
+    if (!$python) { throw 'Python 3 with PyYAML required. No installation performed.' }
+    $dir = Join-Path $env:TEMP ('ctm-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $test = Join-Path $dir 'ctm_ha065x_renderer.py'
+        @'
+import os,copy,tempfile,hashlib,subprocess
+from pathlib import Path
+import sys,json,yaml,pathlib
+class Loader(yaml.SafeLoader):
+    def construct_mapping(self,node,deep=False):
+        result=super().construct_mapping(node,deep)
+        if len(result)!=len(node.value) or any(type(k)!=str for k in result):
+            raise ValueError("duplicate or non-string key")
+        return result
+
+def require(ok,msg):
+    if not ok: raise SystemExit(msg)
+def docs(text):
+    result={}
+    for d in yaml.load_all(text,Loader=Loader):
+        if d is None: continue
+        m=d['metadata']
+        key=(d['apiVersion'],d['kind'],m.get('namespace',''),m['name'])
+        require(key not in result,'Duplicate resource')
+        result[key]=d
+    return result
+def canon(d):
+    return json.dumps(d,sort_keys=True,allow_nan=False)
+def digest(d):
+    return hashlib.sha256(canon(sorted(d.items())).encode()).hexdigest()
+def desired(items):
+    result=copy.deepcopy(items)
+    dep,=[v for k,v in result.items() if k[1]=='Deployment' and k[3]=='cnpg-cloudnative-pg']
+    spec=dep['spec']
+    pod=spec['template']['spec']
+    init,vol=json.loads(r'''[{"name": "ctm-api-tls", "image": "docker.io/library/python@sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8", "imagePullPolicy": "IfNotPresent", "command": ["python3", "-I", "-B", "-c", "import os, socket, ssl, time, signal\nsignal.alarm(60)\nctx = ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')\nhost = os.environ['KUBERNETES_SERVICE_HOST']\nport = int(os.environ['KUBERNETES_SERVICE_PORT'])\nfor attempt in range(1, 16):\n    try:\n        with socket.create_connection((host, port), timeout=2) as raw:\n            with ctx.wrap_socket(raw, server_hostname=host):\n                print('API TLS OK', attempt, flush=True)\n                break\n    except ssl.SSLCertVerificationError:\n        raise\n    except OSError as exc:\n        print('API TLS retry', attempt, type(exc).__name__, flush=True)\n        if attempt == 15:\n            raise SystemExit(1)\n        time.sleep(2)"], "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "64Mi"}}, "securityContext": {"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "runAsNonRoot": true, "runAsUser": 65532, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "volumeMounts": [{"name": "ca", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": true}]}, {"name": "ca", "configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}}]''')
+    require(spec['replicas']==3 and pod.get('serviceAccountName')=='cnpg-cloudnative-pg','Review topology')
+    mgr,=[c for c in pod['containers'] if c['name']=='manager']
+    pr=mgr['startupProbe']
+    require((pr['failureThreshold'],pr.get('periodSeconds',10))==(12,5),'Review probe')
+    require(not pod.get('initContainers') and all(v['name']!=vol['name'] for v in pod.get('volumes',[])),'Unexpected existing init or volume')
+    pod['initContainers']=[init]
+    pod.setdefault('volumes',[]).append(vol)
+    return result
+def inventory(items):
+    return {'digest':digest(items),'objects':{canon(k):{'hash':hashlib.sha256(canon(v).encode()).hexdigest(),
+        'sections':{f:hashlib.sha256(canon(x).encode()).hexdigest() for f,x in v.items()},
+        'hook':'helm.sh/hook' in (v['metadata'].get('annotations') or {})} for k,v in items.items()}}
+def compare(label,a,b):
+    same=a['digest']==b['digest']
+    x,y=a['objects'],b['objects']
+    print(label,'Count=%d/%d'%(len(x),len(y)),'Equal='+str(same),flush=True)
+    for k in sorted(x.keys()|y.keys()):
+        if x.get(k)==y.get(k): continue
+        row=y.get(k) or x[k]
+        desc='ADDED' if k not in x else 'MISSING' if k not in y else 'CHANGED'
+        print(' ',desc,'/'.join(json.loads(k)), 'Hook='+str(row['hook']))
+        if desc=='CHANGED':
+            l,r=x[k]['sections'],y[k]['sections']
+            print('  Sections:',','.join(sorted(f for f in l.keys()|r.keys() if l.get(f)!=r.get(f))))
+    return same
+def render():
+    data=docs(sys.stdin.buffer.read())
+    require(len(data)==23,'Unexpected renderer resource count')
+    result=desired(data)
+    text=yaml.safe_dump_all(result.values(),explicit_start=True,sort_keys=False)
+    require(digest(docs(text))==digest(result),'Round trip failed')
+    key='postrenderer.helm.sh/postrender-filename'
+    files={canon(k):(v['metadata'].get('annotations') or {}).get(key) for k,v in data.items()}
+    Path(os.environ['CTM_CHECK']).write_text(json.dumps([inventory(data),inventory(result),files]),encoding='ascii')
+    sys.stdout.buffer.write(text.encode())
+def run():
+    ctx=['--kube-context','docker-desktop','--namespace','cnpg-system']
+    def helm(*args,payload=b''):
+        require(args[0] in ('history','pull','get','template') or (args[0]=='upgrade' and '--dry-run=server' in args),'Dry run required')
+        r=subprocess.run(['helm.exe',*args],stdout=subprocess.PIPE,input=payload)
+        require(not r.returncode,'Helm failed: '+args[0])
+        return r.stdout
+    def revision():
+        row=max(json.loads(helm('history','cnpg',*ctx,'-o','json')),key=lambda r:int(r['revision']))
+        require(int(row['revision'])==3 and row['status']=='deployed' and row['chart']=='cloudnative-pg-0.30.0','Expected deployed revision 3')
+    revision()
+    base=docs(helm('get','manifest','cnpg',*ctx,'--revision','3'))
+    print('Revision 3 resources:',len(base),flush=True)
+    require(len(base)==23,'Review release count')
+    expected=desired(base)
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        plug=root/'plugins'/'ctm-check'
+        plug.mkdir(parents=True)
+        folder=Path(__file__).resolve().parent
+        archive=folder/'cloudnative-pg-0.30.0.tgz'
+        record=folder/'checksums.json'
+        filesToHash=[Path(__file__).resolve(),archive]
+        def hashes():
+            return {f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in filesToHash}
+        if record.exists():
+            require(hashes()==json.loads(record.read_text()),'Local files changed')
+        else:
+            require(not archive.exists(),'Incomplete local bundle')
+            helm('pull','cnpg/cloudnative-pg','--version','0.30.0','--destination',str(folder))
+        chart=str(archive)
+        original=hashes()
+        os.environ['HELM_PLUGINS']=str(plug.parent)
+        marker=root/'fingerprints'
+        os.environ['CTM_CHECK']=str(marker)
+        import shutil
+        exe=Path(sys.executable)
+        require(exe.name.lower()=='python.exe','Expected python.exe')
+        os.environ['PATH']=str(exe.parent)+os.pathsep+os.environ.get('PATH','')
+        os.environ['PYTHONPATH']=str(Path(__file__).resolve().parent)+os.pathsep+os.environ.get('PYTHONPATH','')
+        os.environ['CTM_INTERPRETER']=str(exe)
+        require(Path(shutil.which('python.exe')).samefile(exe),'Unexpected interpreter')
+        cfg=dict(apiVersion='v1',type='postrenderer/v1',name='ctm-check',version='0.1.0',runtime='subprocess',runtimeConfig={'platformCommand':[dict(command='python.exe',args=['-m','ctm_ha065x_renderer','render'])]})
+        (plug/'plugin.yaml').write_text(yaml.safe_dump(cfg),encoding='utf-8')
+        values=helm('get','values','cnpg',*ctx,'--revision','3','-o','json')
+        opts=['template','cnpg',chart,*ctx,'--is-upgrade','--values','-']
+        plain=docs(helm(*opts,payload=values))
+        raw=helm(*opts,'--post-renderer','ctm-check',payload=values)
+        print('MarkerExists='+str(marker.is_file()),flush=True)
+        local=docs(raw)
+        print('LocalResources='+str(len(local)),flush=True)
+        plainOK=compare('Release -> plain template',inventory(base),inventory(plain))
+        finalOK=compare('Expected -> final Helm output (all fields)',inventory(expected),inventory(local))
+        require(marker.is_file(),'No plugin marker')
+        src,out,files=json.loads(marker.read_text(encoding='ascii'))
+        key='postrenderer.helm.sh/postrender-filename'
+        count=sum(isinstance(v,str) and bool(v) for v in files.values())
+        print('Plugin annotation',key,'count=',count,flush=True)
+        def annotated(items):
+            replica=copy.deepcopy(items)
+            for k,v in replica.items():
+                filename=files.get(canon(k))
+                if filename is None: continue
+                meta=v['metadata']
+                if meta.get('annotations') is None: meta['annotations']={}
+                require(key not in meta['annotations'],'Unexpected existing filename annotation')
+                meta['annotations'][key]=filename
+            return inventory(replica)
+        a=compare('Annotated reference -> plugin input',annotated(base),src)
+        b=compare('Annotated candidate -> plugin output',annotated(expected),out)
+        require(plainOK and finalOK and a and b and len(local)==23,'Review local differences. No server preview.')
+        print('Local checks OK. Starting Helm server dry run.',flush=True)
+        marker.unlink()
+        try:
+            helm('upgrade','cnpg',chart,*ctx,'--reuse-values','--dry-run=server','--hide-secret','--post-renderer','ctm-check')
+        finally:
+            revision()
+            print('Revision 3 still deployed',flush=True)
+        require(marker.is_file(),'No server preview marker')
+        src,out,files=json.loads(marker.read_text(encoding='ascii'))
+        a=compare('Server preview input',annotated(base),src)
+        b=compare('Server preview plugin output',annotated(expected),out)
+        require(a and b,'Review server preview differences.')
+        require(original==hashes(),'File changed during preview')
+        if not record.exists():
+            with record.open('x',encoding='ascii') as f: json.dump(original,f,indent=2)
+        print('Chart SHA256='+original[archive.name])
+        print('Renderer SHA256='+original[Path(__file__).name])
+        print('PASS HA-06.5x | full local match | server dry run | revision 3 | no rollout')
+try:
+    if sys.argv[1:]==['render']:
+        require(Path(sys.executable).samefile(os.environ['CTM_INTERPRETER']),'Interpreter mismatch')
+        render()
+    elif os.environ.get('CTM_INTERPRETER'): raise SystemExit('Renderer arguments missing')
+    else: run()
+except Exception as exc:
+    raise SystemExit('Stopped: '+type(exc).__name__+' (manifest contents withheld)')
+'@ | Set-Content -LiteralPath $test -Encoding ASCII
+        & $python @flags $test
+        if ($LASTEXITCODE -ne 0) { throw 'Review HA-06.5x. No rollout.' }
+        $dest = Join-Path $env:LOCALAPPDATA ('CTM-Lab\Helm\HA-06-5x-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
+        foreach ($file in 'ctm_ha065x_renderer.py','cloudnative-pg-0.30.0.tgz','checksums.json') {
+            Copy-Item -LiteralPath (Join-Path $dir $file) -Destination $dest -ErrorAction Stop
+        }
+        $hashes = Get-Content -Raw -LiteralPath (Join-Path $dest 'checksums.json') | ConvertFrom-Json
+        foreach ($file in 'ctm_ha065x_renderer.py','cloudnative-pg-0.30.0.tgz') {
+            if ((Get-FileHash -LiteralPath (Join-Path $dest $file) -Algorithm SHA256).Hash -ne $hashes.$file) { throw 'Copy hash mismatch' }
+        }
+        Write-Host "Bundle=$dest"
+        Write-Host 'PASS HA-06.5x | local bundle verified | no rollout' -ForegroundColor Green
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}

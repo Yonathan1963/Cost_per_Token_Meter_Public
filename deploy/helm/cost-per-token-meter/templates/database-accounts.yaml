@@ -1,0 +1,23 @@
+{{- if eq .Values.database.mode "cnpg" }}
+{{- range $service := list "api" "worker" "collector" }}
+{{- $name := printf "%s-%s" (include "ctm.pgcluster" $) $service }}
+{{- $old := lookup "v1" "Secret" $.Release.Namespace $name }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels: {{- include "ctm.labels" $ | nindent 4 }}
+    cnpg.io/reload: "true"                # a new password reaches the database without a restart
+  annotations:
+    helm.sh/resource-policy: keep
+type: kubernetes.io/basic-auth
+data:
+  username: {{ printf "ctm_%s" $service | b64enc }}
+  {{- if $old }}
+  password: {{ index $old.data "password" }}
+  {{- else }}
+  password: {{ randAlphaNum 40 | b64enc }}
+  {{- end }}
+{{- end }}
+{{- end }}

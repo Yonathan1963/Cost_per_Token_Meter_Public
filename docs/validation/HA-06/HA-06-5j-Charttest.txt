@@ -1,0 +1,44 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+    $dir = Join-Path $env:TEMP ('ctm-chart-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        helm pull cnpg/cloudnative-pg --version 0.30.0 --untar --untardir $dir
+        if ($LASTEXITCODE -ne 0) { throw 'Chart download failed' }
+        $chart = Join-Path $dir 'cloudnative-pg'
+        $templates = Join-Path $chart 'templates'
+        Write-Host '=== Template references ==='
+        $hits = @(Get-ChildItem -LiteralPath $templates -File -Recurse |
+            Select-String -Pattern 'initContainers|extraInitContainers|extraPodSpec|additionalInitContainers')
+        if (!$hits.Count) { Write-Host 'No matching template references' }
+        foreach ($hit in $hits) { Write-Host "$($hit.Filename) line $($hit.LineNumber) $($hit.Line.Trim())" }
+        foreach ($key in 'baseline','initContainers','extraInitContainers') {
+            Write-Host "=== $key ==="
+            $extra = @()
+            if ($key -ne 'baseline') {
+                $extra = @('--set-string',"${key}[0].name=ctm-init-check,${key}[0].image=busybox:1.36.1")
+            }
+            $render = helm template cnpg $chart --namespace cnpg-system --is-upgrade --values $file --set webhook.startupProbe.failureThreshold=12 @extra
+            if ($LASTEXITCODE -ne 0) {
+                if ($key -eq 'baseline') { throw 'Baseline render failed' }
+                Write-Host "$key RENDER ERROR - inspect Helm message"
+                continue
+            }
+            $docs = ($render -join "`n") -split '(?m)^---[ \t]*$'
+            $dep = @($docs | Where-Object { $_ -match '(?m)^kind: Deployment[ \t]*$' })
+            if ($dep.Count -ne 1) { throw 'Expected one deployment' }
+            $json = $dep[0] | kubectl --context docker-desktop -n cnpg-system create --dry-run=client --validate=false -f - -o json
+            if ($LASTEXITCODE -ne 0) { throw 'Client conversion failed' }
+            $obj = ConvertFrom-Json -InputObject ($json -join "`n")
+            if ($obj.metadata.name -ne 'cnpg-cloudnative-pg') { throw 'Unexpected deployment' }
+            $spec = $obj.spec.template.spec
+            $names = @($spec.initContainers | Where-Object { $_.name } | ForEach-Object { $_.name })
+            if ($key -eq 'baseline' -and 'ctm-init-check' -in $names) { throw 'Test name already present' }
+            Write-Host "InitCount=$($names.Count) Names=$($names -join ',') TestNamePresent=$('ctm-init-check' -in $names)"
+        }
+        Write-Host 'END HA-06.5j | no rollout | no pod created'
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}

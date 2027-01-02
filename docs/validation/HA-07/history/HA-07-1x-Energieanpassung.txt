@@ -1,0 +1,278 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+import ast, subprocess, re
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*a):
+    return subprocess.check_output(['git',*a]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('HEAD changed')
+paths=git('ls-tree','-r','--name-only',rev,'db/migrations').splitlines()
+paths=[p for p in paths if p.endswith('.sql')]
+if paths!=['db/migrations/0001_schema_v1_3.sql','db/migrations/0002_application.sql']:
+    raise SystemExit('Review migrations: '+str(paths))
+print('HA-07.1x | '+rev,flush=True)
+migration=r"""-- CTM 0003 preview. Apply in a transaction with the CTM schema first.
+CREATE FUNCTION ctm_check_line_parents() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $guard$
+DECLARE src text; dst text; parent record; seen int:=0;
+BEGIN
+ IF TG_OP <> 'INSERT' THEN src:=OLD.invoice_id; END IF;
+ IF TG_OP <> 'DELETE' THEN dst:=NEW.invoice_id; END IF;
+ FOR parent IN SELECT invoice_id,status FROM invoice
+    WHERE invoice_id IN (src,dst) ORDER BY invoice_id FOR UPDATE LOOP
+   seen:=seen+1;
+   IF parent.status='final' THEN
+     RAISE EXCEPTION 'invoice % is final and its lines cannot be changed',parent.invoice_id;
+   END IF;
+   IF parent.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION 'unexpected status'; END IF;
+ END LOOP;
+ IF seen <> (CASE WHEN src IS NOT NULL AND dst IS NOT NULL AND src<>dst THEN 2 ELSE 1 END)
+ THEN RAISE EXCEPTION 'missing or invisible invoice'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER invoice_line_guard ON invoice_line;
+CREATE TRIGGER invoice_line_guard BEFORE INSERT OR UPDATE OR DELETE ON invoice_line
+FOR EACH ROW EXECUTE FUNCTION ctm_check_line_parents();
+CREATE FUNCTION ctm_check_final_sum() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path FROM CURRENT AS $sum$
+DECLARE actual numeric; n bigint; priced bigint;
+BEGIN
+ SELECT sum(amount),count(*),count(amount) INTO actual,n,priced
+ FROM invoice_line WHERE invoice_id=NEW.invoice_id;
+ IF n=0 OR priced<>n OR NEW.total IS NULL THEN
+   RAISE EXCEPTION USING ERRCODE='Z7102', MESSAGE='incomplete invoice';
+ END IF;
+ IF NEW.total IS DISTINCT FROM actual THEN
+   RAISE EXCEPTION USING ERRCODE='Z7101', MESSAGE='invoice total mismatch';
+ END IF;
+ RETURN NEW;
+END $sum$;
+CREATE TRIGGER ctm_check_final_sum BEFORE UPDATE ON invoice
+FOR EACH ROW WHEN (NEW.status='final' AND OLD.status IS DISTINCT FROM 'final')
+EXECUTE FUNCTION ctm_check_final_sum();
+CREATE FUNCTION ctm_check_entry() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $entry$
+BEGIN
+ IF TG_OP='INSERT' THEN
+   IF NEW.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION USING ERRCODE='Z7103',MESSAGE='draft required'; END IF;
+ ELSIF NEW.status='final' AND OLD.status IS DISTINCT FROM 'final' THEN
+   IF OLD.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION USING ERRCODE='Z7103',MESSAGE='draft required'; END IF;
+   IF NEW.finalized_at IS NULL THEN RAISE EXCEPTION USING ERRCODE='Z7104',MESSAGE='timestamp required'; END IF;
+   IF NEW.total='NaN'::numeric OR EXISTS (SELECT FROM invoice_line WHERE invoice_id=NEW.invoice_id AND amount='NaN'::numeric)
+   THEN RAISE EXCEPTION USING ERRCODE='Z7105',MESSAGE='invalid amount'; END IF;
+ END IF;
+ RETURN NEW;
+END $entry$;
+CREATE TRIGGER ctm_check_entry BEFORE INSERT OR UPDATE ON invoice FOR EACH ROW EXECUTE FUNCTION ctm_check_entry();
+"""
+import json, hashlib, uuid, time
+digest='5637d17cb0cbf5854ff92303105e69c514dbe9ec76cd31a69f1444ef9ab067a1'
+if hashlib.sha256(migration.encode()).hexdigest()!=digest: raise SystemExit('Preview hash mismatch')
+pyfiles=[p for p in git('ls-tree','-r','--name-only',rev,'src/ctm').splitlines() if p.endswith('.py')]
+files={p:git('cat-file','blob',rev+':'+p) for p in paths+pyfiles}
+docker=['docker','--context','desktop-linux']
+pg='sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6'
+app='sha256:40a4694a9186dd68a6f212f2d6cb4aa16d83f59a9d9fe964f63b3d9c6b2b7e6f'
+def call(*args,timeout=30):
+    return subprocess.check_output(docker+list(args),timeout=timeout,text=True).strip()
+for image in [pg,app]:
+    if call('image','inspect',image,'--format','{{.Id}}')!=image: raise SystemExit('Check image')
+name='ctm-runner-'+uuid.uuid4().hex
+program="""
+import sys,os,json,hashlib
+from pathlib import Path
+files,migration,digest=json.load(sys.stdin)
+root=Path('/tmp/ctm-check')
+for key,data in files.items():
+    p=root/key
+    p.parent.mkdir(parents=True,exist_ok=True)
+    p.write_text(data,encoding='utf-8')
+sys.path.insert(0,str(root/'src'))
+os.environ['CTM_DATABASE_URL']='postgresql://labuser@127.0.0.1:5432/postgres?connect_timeout=5&options=-csearch_path%3Dctm_check'
+from ctm import migrate as m
+def check(ok,label):
+    if not ok: raise RuntimeError(label)
+folder=root/'db/migrations'
+check(m.migrations_dir()==folder and Path(m.__file__)==root/'src/ctm/migrate.py','wrong source')
+def snapshot():
+    with m.connect_raw() as c:
+        return c.execute('SELECT version,name,checksum,applied_at FROM schema_migrations ORDER BY version').fetchall()
+with m.connect_raw() as c:
+    row=c.execute('SELECT current_user AS usr,current_schema() AS ns,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user').fetchone()
+    print(row)
+    check(row==dict(usr='labuser',ns='ctm_check',rolsuper=False,rolbypassrls=False),'role')
+check(m.migrate()==2,'initial version')
+old=snapshot()
+check([r['version'] for r in old]==[1,2],'history')
+print('Original runner | version 2')
+(folder/'0003_invoice_integrity.sql').write_text(migration,encoding='utf-8')
+check(m.migrate()==3,'upgrade')
+after=snapshot()
+check(len(after)==3 and after[:2]==old and after[2]['checksum']==digest and after[2]['name']=='invoice_integrity','history changed')
+for version,title,path in m.available():
+    check(hashlib.sha256(path.read_text(encoding='utf-8').encode()).hexdigest()==after[version-1]['checksum'],'checksum')
+print('Version 3 | prior history unchanged | SHA256',digest)
+check(m.migrate()==3 and snapshot()==after,'unexpected rerun')
+with m.connect_raw() as c:
+    names=[r['tgname'] for r in c.execute("SELECT tgname FROM pg_trigger WHERE tgrelid IN ('invoice'::regclass,'invoice_line'::regclass) AND tgenabled='O'")]
+    check({'invoice_guard','invoice_line_guard','ctm_check_entry','ctm_check_final_sum'}<=set(names),'trigger verification')
+from ctm.engine import billing,rollup
+import datetime as dt
+from decimal import Decimal
+import psycopg
+for mod in (billing,rollup):
+    check(Path(mod.__file__).parent==root/'src/ctm/engine','module path')
+with m.connect_raw() as db:
+    db.execute("SET ctm.role='system'")
+    db.execute("SET ctm.actor='labtest'")
+    with db.cursor() as c:
+        c.execute("INSERT INTO tenant(tenant_id,name) VALUES ('t','Lab')")
+        c.execute("INSERT INTO app(app_id,tenant_id,name) VALUES ('a','t','Test')")
+        c.execute("INSERT INTO deployment(deployment_id,model_name,valid_from) VALUES ('d','Lab','2026-01-01')")
+        c.execute("INSERT INTO token_weight(deployment_id,valid_from) VALUES ('d','2026-01-01')")
+        c.execute("INSERT INTO rate_card(rate_card_id,deployment_id,token_class,price_per_million,valid_from) VALUES ('standard','d','input',1000,'2026-01-01')")
+        c.execute("INSERT INTO parameter(key,valid_from,value) VALUES ('emission.kg_co2_per_kwh','2026-01-01',0.4)")
+        c.execute("INSERT INTO app(app_id,tenant_id,name) VALUES ('b','t','Other')")
+        c.execute('''CREATE FUNCTION ctm_lab_source_review() RETURNS trigger
+          LANGUAGE plpgsql SET search_path FROM CURRENT AS $guard$
+          DECLARE lo timestamptz := NEW.period_start::timestamp AT TIME ZONE 'UTC';
+                  hi timestamptz := NEW.period_end::timestamp AT TIME ZONE 'UTC';
+          BEGIN
+            IF EXISTS (
+                SELECT 1 FROM usage_interval g JOIN usage_interval r
+                ON g.tenant_id=r.tenant_id AND g.app_id=r.app_id
+                AND g.deployment_id=r.deployment_id
+                AND g.ts_start < r.ts_end AND r.ts_start < g.ts_end
+                WHERE g.tenant_id=NEW.tenant_id AND g.source='gateway'
+                AND r.source='request_rollup'
+                AND g.ts_start < hi AND g.ts_end > lo
+                AND r.ts_start < hi AND r.ts_end > lo
+            ) THEN
+              RAISE EXCEPTION USING ERRCODE='Z7201', MESSAGE='usage source review required';
+            END IF;
+            IF EXISTS (
+              WITH actual AS (
+                SELECT u.deployment_id,x.token_class,sum(x.qty) AS qty
+                FROM usage_interval u CROSS JOIN LATERAL (VALUES
+                  ('input',u.input_tokens),('output',u.output_tokens),
+                  ('cache_read',u.cache_read_tokens),('cache_write',u.cache_write_tokens),
+                  ('reasoning',u.reasoning_tokens)) AS x(token_class,qty)
+                WHERE u.tenant_id=NEW.tenant_id AND u.ts_start>=lo AND u.ts_start<hi
+                GROUP BY 1,2 HAVING sum(x.qty)<>0
+              ), billed AS (
+                SELECT deployment_id,token_class,sum(quantity) AS qty,count(*) AS n
+                FROM invoice_line WHERE invoice_id=NEW.invoice_id AND line_type='usage'
+                GROUP BY 1,2
+              )
+              SELECT 1 FROM actual a FULL JOIN billed b USING(deployment_id,token_class)
+              WHERE a.qty IS DISTINCT FROM b.qty OR b.n IS DISTINCT FROM 1 OR a.qty IS NULL
+            ) THEN
+              RAISE EXCEPTION USING ERRCODE='Z7202', MESSAGE='usage quantities changed';
+            END IF;
+            RETURN NEW;
+          END $guard$''')
+        c.execute('''CREATE TRIGGER ctm_lab_source_review BEFORE UPDATE ON invoice
+          FOR EACH ROW WHEN (NEW.status='final' AND OLD.status IS DISTINCT FROM 'final')
+          EXECUTE FUNCTION ctm_lab_source_review()''')
+        def price_guard():
+            c.execute('''CREATE FUNCTION ctm_lab_price_review() RETURNS trigger
+            LANGUAGE plpgsql SET search_path FROM CURRENT AS $price$
+            DECLARE card text;
+            BEGIN
+              SELECT rate_card_id INTO card FROM tenant_contract
+              WHERE tenant_id=NEW.tenant_id AND valid_from<=NEW.period_start
+              ORDER BY valid_from DESC LIMIT 1;
+              IF EXISTS (
+                SELECT 1 FROM invoice_line l LEFT JOIN LATERAL (
+                  SELECT price_per_million FROM rate_card
+                  WHERE rate_card_id=coalesce(card,'standard')
+                    AND deployment_id=l.deployment_id AND token_class=l.token_class
+                    AND valid_from<=NEW.period_start
+                  ORDER BY valid_from DESC LIMIT 1
+                ) p ON true
+                WHERE l.invoice_id=NEW.invoice_id AND l.line_type='usage'
+                  AND (p.price_per_million IS NULL OR
+                       p.price_per_million IS DISTINCT FROM l.unit_price_per_million)
+              ) THEN
+                RAISE EXCEPTION USING ERRCODE='Z7203', MESSAGE='review effective unit price';
+              END IF;
+              RETURN NEW;
+            END $price$''')
+            c.execute('''CREATE TRIGGER ctm_lab_z_price BEFORE UPDATE ON invoice
+              FOR EACH ROW WHEN (NEW.status='final' AND OLD.status IS DISTINCT FROM 'final')
+              EXECUTE FUNCTION ctm_lab_price_review()''')
+        t=dt.datetime(2026,12,1,tzinfo=dt.timezone.utc)
+        args=('t',t.date(),dt.date(2026,12,2))
+        c.execute("INSERT INTO usage_interval(ts_start,ts_end,tenant_id,app_id,deployment_id,input_tokens,requests,source) VALUES (%s,%s,'t','a','d',100,2,'gateway')",(t,t+dt.timedelta(hours=1)))
+        price_guard()
+        c.execute("INSERT INTO parameter(key,valid_from,value) VALUES ('billing.days_per_month','2026-01-01',30)")
+        c.execute("INSERT INTO tenant_contract(tenant_id,valid_from,tariff,reserved_gpus,capacity_fee_per_gpu_month,base_energy_price_per_kwh) VALUES ('t','2026-01-01','three_part',2,300,0.10)")
+        c.execute("INSERT INTO site(site_id,name) VALUES ('s','Lab')")
+        c.execute("INSERT INTO rack(rack_id,site_id) VALUES ('r','s')")
+        c.execute("INSERT INTO deployment_energy(deployment_id,rack_id,ts_start,facility_kwh,useful_eot) VALUES ('d','r',%s,100,20)",(t,))
+        c.execute("INSERT INTO power_price(site_id,ts_start,ts_end,energy_per_kwh,grid_per_kwh,tax_per_kwh) VALUES ('s',%s,%s,0.15,0.03,0.02)",(t,t+dt.timedelta(hours=1)))
+        def snapshot(key):
+            c.execute("SELECT status,total FROM invoice WHERE invoice_id=%s",(key,))
+            row=c.fetchone()
+            c.execute("SELECT line_type,amount FROM invoice_line WHERE invoice_id=%s",(key,))
+            lines=c.fetchall()
+            items={r['line_type']:r['amount'] for r in lines}
+            check(len(lines)==3 and items['capacity']==20 and items['usage']==Decimal('0.10'),'fixed components')
+            check(row['total']==sum(items.values()),'header')
+            return row['status'],row['total'],items['energy_adjustment']
+        cases=[
+          ('unchanged',None,10),
+          ('future',"INSERT INTO power_price(site_id,ts_start,ts_end,energy_per_kwh,grid_per_kwh,tax_per_kwh) VALUES ('s','2026-12-03','2026-12-04',1,0,0)",10),
+          ('commodity',"UPDATE power_price SET energy_per_kwh=0.20",15),
+          ('grid',"UPDATE power_price SET grid_per_kwh=0.05",12),
+          ('tax',"UPDATE power_price SET tax_per_kwh=0.01",9),
+          ('base',"UPDATE tenant_contract SET base_energy_price_per_kwh=0.15",5),
+          ('quantity',"UPDATE deployment_energy SET facility_kwh=150",15),
+          ('credit',"UPDATE power_price SET energy_per_kwh=0.02",-3),
+          ('same_amount',"UPDATE power_price SET energy_per_kwh=0.14,grid_per_kwh=0.04",10)]
+        for label,change,expected in cases:
+            with db.transaction(force_rollback=True):
+                key=billing.generate(c,*args)['invoice_id']
+                old=snapshot(key)
+                check(old==('draft',Decimal('30.10'),10),'baseline '+str(old))
+                if change:
+                    c.execute(change)
+                    check(c.rowcount==1,'fixture '+label)
+                with db.transaction(force_rollback=True):
+                    billing.finalize(c,key)
+                    trial=snapshot(key)
+                    check(trial==('final',old[1],old[2]),'trial')
+                check(snapshot(key)==old,'rollback')
+                fresh=snapshot(billing.generate(c,*args)['invoice_id'])
+                print(label,'trial final',trial[1],'fresh draft',fresh[1],'energy',fresh[2],'old minus fresh',trial[1]-fresh[1])
+                check(fresh==('draft',Decimal('20.10')+expected,expected),'fresh '+label)
+print('REPRODUCED HA-07.1x | 9 trials | 6 changed totals | energy adjustment | rollback')
+"""
+server="""set -eu
+export PGDATA=/tmp/ctmdata
+initdb -D "$PGDATA" -A trust --locale=C -E UTF8 >/dev/null
+pg_ctl -D "$PGDATA" -o "-k /tmp -h 127.0.0.1" -l /tmp/pglog -w start >/dev/null
+psql -h /tmp -d postgres -Xq -v ON_ERROR_STOP=1 -c 'CREATE ROLE labuser LOGIN NOSUPERUSER NOBYPASSRLS; CREATE SCHEMA ctm_check AUTHORIZATION labuser;'
+touch /tmp/ctmready
+sleep 240
+"""
+client=name+'-client'
+cid=call('run','--rm','-d','--network','none','--name',name,'--user','postgres','--entrypoint','sh',pg,'-c',server)
+print('Temporary DB',name,flush=True)
+try:
+    for i in range(45):
+        if subprocess.run(docker+['exec',cid,'test','-f','/tmp/ctmready'],timeout=10).returncode==0: break
+        if call('inspect',cid,'--format','{{.State.Running}}')!='true': raise SystemExit('DB stopped')
+        time.sleep(1)
+    else: raise SystemExit('DB timeout')
+    cmd=docker+['run','--rm','-i','--name',client,'--network','container:'+cid,'--entrypoint','python',app,'-I','-B','-u','-c',program]
+    try:
+        r=subprocess.run(cmd,input=json.dumps([files,migration,digest]).encode(),timeout=100)
+        if r.returncode: raise SystemExit('Review runner')
+    except subprocess.TimeoutExpired:
+        call('rm','-f',client)
+        raise
+finally:
+    print('Removed temporary DB',call('rm','-f',cid))
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1x' }
+}

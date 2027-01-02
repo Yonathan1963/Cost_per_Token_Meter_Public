@@ -1,0 +1,40 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    function Get-CtmAddressData {
+        $raw = & kubectl --context docker-desktop --request-timeout=20s get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Read failed: $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    Write-Host "HA-06.5u | current snapshot UTC $([DateTime]::UtcNow.ToString('o'))"
+    $pods = Get-CtmAddressData pods -A --field-selector 'spec.nodeName=desktop-worker'
+    $expected = @{
+        'ctm-db-lab/ctm-pg-1' = 'bc8e47d5-19a0-47c7-9d49-0191131361ef'
+        'cnpg-system/cnpg-cloudnative-pg-587cfff756-pzh5f' = 'c00b4963-09e6-49c7-9e07-d08c2fc7b74d'
+    }
+    foreach ($ip in '10.244.1.2','10.244.1.3') {
+        $owners = @($pods.items | Where-Object { $_.status.podIP -eq $ip -and $_.status.phase -eq 'Running' })
+        Write-Host "$ip Running=$($owners.Count)"
+        foreach ($p in $owners) { Write-Host "  $($p.metadata.namespace)/$($p.metadata.name)" }
+    }
+    foreach ($key in $expected.Keys) {
+        $found = @($pods.items | Where-Object { "$($_.metadata.namespace)/$($_.metadata.name)" -eq $key })
+        if ($found.Count -ne 1) { Write-Host "$key absent on desktop-worker"; continue }
+        $p = $found[0]
+        Write-Host "$key IP=$($p.status.podIP) SameUID=$($p.metadata.uid -eq $expected[$key]) Phase=$($p.status.phase)"
+        foreach ($c in $p.spec.containers) {
+            $st = $p.status.containerStatuses | Where-Object { $_.name -eq $c.name }
+            $ports = @($c.ports | Where-Object { $_ } | ForEach-Object { "$($_.name)=$($_.containerPort)" })
+            Write-Host "  $($c.name) Ready=$($st.ready) Started=$($st.state.running.startedAt) Restarts=$($st.restartCount) Ports=$($ports -join ',')"
+            foreach ($probe in 'startupProbe','readinessProbe','livenessProbe') {
+                $http = $c.$probe.httpGet
+                if ($http) { Write-Host "  $probe $($http.scheme) port=$($http.port) path=$($http.path)" }
+            }
+        }
+    }
+    $svc = Get-CtmAddressData service kubernetes -n default
+    $cl = Get-CtmAddressData clusters.postgresql.cnpg.io ctm-pg -n ctm-db-lab
+    $lease = Get-CtmAddressData lease db9c8771.cnpg.io -n cnpg-system
+    Write-Host "API=$($svc.spec.clusterIP) Ports=$($svc.spec.ports.port -join ',')"
+    Write-Host "Primary=$($cl.status.currentPrimary) Ready=$($cl.status.readyInstances) Operator=$($lease.spec.holderIdentity)"
+    Write-Host 'END HA-06.5u | current state only | no changes'
+}

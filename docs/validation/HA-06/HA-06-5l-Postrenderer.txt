@@ -1,0 +1,53 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $old = $env:HELM_PLUGINS
+    $root = Join-Path $env:TEMP ('ctm-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $root | Out-Null
+    try {
+        $env:HELM_PLUGINS = Join-Path $root 'plugins'
+        $plugin = Join-Path $env:HELM_PLUGINS 'ctm-check'
+        $chart = Join-Path $root 'sample'
+        $templates = Join-Path $chart 'templates'
+        New-Item -ItemType Directory -Path $plugin,$templates -Force | Out-Null
+        @'
+apiVersion: v1
+type: postrenderer/v1
+name: ctm-check
+version: 0.1.0
+runtime: subprocess
+runtimeConfig:
+  platformCommand:
+    - command: powershell.exe
+      args:
+        - -NoProfile
+        - -NonInteractive
+        - -Command
+        - "[Console]::Out.Write([Console]::In.ReadToEnd().Replace('ctm-before','ctm-after'))"
+'@ | Set-Content -LiteralPath (Join-Path $plugin 'plugin.yaml') -Encoding ASCII
+        @'
+apiVersion: v2
+name: sample
+version: 0.1.0
+'@ | Set-Content -LiteralPath (Join-Path $chart 'Chart.yaml') -Encoding ASCII
+        @'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ctm-sample
+data:
+  marker: ctm-before
+'@ | Set-Content -LiteralPath (Join-Path $templates 'test.yaml') -Encoding ASCII
+        helm plugin list
+        if ($LASTEXITCODE -ne 0) { throw 'Plugin list failed' }
+        $before = helm template sample $chart
+        if ($LASTEXITCODE -ne 0 -or !($before -match '^  marker: ctm-before\s*$')) { throw 'Baseline failed' }
+        $after = helm template sample $chart --post-renderer ctm-check
+        if ($LASTEXITCODE -ne 0) { throw 'Postrenderer failed' }
+        $after
+        if (($after -join "`n") -cne (($before -join "`n").Replace('ctm-before','ctm-after'))) { throw 'Review rendered output' }
+    } finally {
+        $env:HELM_PLUGINS = $old
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+    Write-Host 'PASS HA-06.5l | marker changed | local only' -ForegroundColor Green
+}

@@ -1,0 +1,12 @@
+HA-04 | 2026-12-16 | Historical lab summary
+Source: Cost per Token Meter handbook v0.1.1, chapters 55-58, figure 53
+HA-04.1 | ctm-pg-1 on desktop-worker | timeline 3 | WAL 0/E008A78
+HA-04.2 | PASS | elapsed since stop request
+  0.00 s | stop requested
+ 43.14 s | NodeReady Unknown | no ready RW target
+ 61.81 s | new primary ctm-pg-2 on desktop-worker2
+ 67.06 s | RW target ctm-pg-2
+ 67.49 s | takeover confirmed before worker restart request
+HA-04.3 | PASS | separate clock after docker start completed
+ 47.36 s | return verified | 9/9 marker checks | both claims bound
+No client write test. No host failure test. No general RPO claim.

@@ -1,0 +1,37 @@
+& {
+    $ErrorActionPreference='Stop'
+    $k=@('--context','docker-desktop','--request-timeout=15s')
+    $db='ctm-db-lab'
+    function Get-CtmLabObject {
+        $raw=kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Read failed $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    Write-Host "HA-06.7b | READ ONLY | $([DateTime]::UtcNow.ToString('o'))"
+    $raw=docker --context desktop-linux container inspect desktop-worker3
+    if ($LASTEXITCODE -ne 0) { throw 'Worker inspection failed' }
+    $w=(ConvertFrom-Json -InputObject ($raw -join "`n"))[0]
+    $vol=@($w.Mounts | Where-Object { $_.Destination -eq '/var' -and $_.Type -eq 'volume' -and $_.RW })
+    Write-Host "Worker=$($w.Name) ID=$($w.Id) Running=$($w.State.Running) AutoRemove=$($w.HostConfig.AutoRemove) Volume=$($vol.Name)"
+    if ($w.Id -ne '10ba6f7258f2dbb8c48106695dcbfea368057d53e781e6793c10f9b85f9cbdf2' -or !$w.State.Running -or $w.HostConfig.AutoRemove -or $vol.Count -ne 1) { throw 'Review worker' }
+    $pods=(Get-CtmLabObject pods -A --field-selector spec.nodeName=desktop-worker3).items
+    $active=@($pods | Where-Object { $_.status.phase -notin @('Succeeded','Failed') })
+    foreach ($p in $active) { Write-Host "$($p.metadata.namespace)/$($p.metadata.name) $($p.status.phase)" }
+    $cl=Get-CtmLabObject clusters.postgresql.cnpg.io ctm-pg -n $db
+    Write-Host "Primary=$($cl.status.currentPrimary) Target=$($cl.status.targetPrimary) Ready=$($cl.status.readyInstances) Phase=$($cl.status.phase)"
+    $cl.spec.postgresql.synchronous | ConvertTo-Json -Depth 8
+    kubectl @k -n $db get endpointslices -l kubernetes.io/service-name=ctm-pg-rw -o wide
+    if ($LASTEXITCODE -ne 0) { throw 'Endpoint query failed' }
+    kubectl @k -n $db get backups.postgresql.cnpg.io
+    if ($LASTEXITCODE -ne 0) { throw 'Backup query failed' }
+    kubectl cnpg promote --help | Select-Object -First 16
+    if ($LASTEXITCODE -ne 0) { throw 'Check plugin help' }
+    $sql="SELECT system_identifier,pg_is_in_recovery(),current_setting('synchronous_standby_names'),current_setting('synchronous_commit') FROM pg_control_system(); SELECT application_name,state,sync_state,pg_wal_lsn_diff(pg_current_wal_lsn(),replay_lsn) AS replay_gap_bytes FROM pg_stat_replication ORDER BY application_name;"
+    kubectl @k -n $db exec ctm-pg-2 -c postgres -- psql -X -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql
+    if ($LASTEXITCODE -ne 0) { throw 'Primary query failed' }
+    kubectl @k -n $db exec ctm-pg-3 -c postgres -- psql -X -v ON_ERROR_STOP=1 -U postgres -d ctm -c "SELECT pg_is_in_recovery(),pg_is_wal_replay_paused(),pg_last_wal_replay_lsn();"
+    if ($LASTEXITCODE -ne 0) { throw 'Standby query failed' }
+    $l=Get-CtmLabObject lease db9c8771.cnpg.io -n cnpg-system
+    Write-Host "Holder=$($l.spec.holderIdentity) Renew=$($l.spec.renewTime)"
+    Write-Host 'END HA-06.7b | review only | no promotion | no worker stopped'
+}

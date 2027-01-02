@@ -1,0 +1,18 @@
+HA-01 | 2026-12-16 | PASS
+Evidence type: retrospective summary, not raw terminal output
+Source: CTM project handbook v0.1.1, chapters 47-48, figure 43
+Application revision: not recorded
+Primary at baseline and final check: ctm-pg-1
+Target: ctm-pg-2 on desktop-worker2
+Eviction response: HTTP 201
+Original pod UID: cd4a1616-e170-4529-918f-8e479b7ebe69
+Replacement pod UID: 7adadb12-3aaa-4257-9801-6ed81fcfaf36
+Data PVC UID unchanged: e650d725-db69-4d5e-916c-9f446d433d24
+Data PV unchanged: pvc-e650d725-db69-4d5e-916c-9f446d433d24
+WAL PVC UID unchanged: 395c3253-3272-4882-b79a-83eb0d47dcf6
+WAL PV unchanged: pvc-395c3253-3272-4882-b79a-83eb0d47dcf6
+Marker checks before: 9/9 (3 markers on 3 instances)
+Replacement observed ready: 12.768 s from request
+Three ready and two streaming quorum standbys observed: 13.125 s from request
+Marker checks after: 9/9 (same 3 markers on 3 instances)
+Continuous client workload: none

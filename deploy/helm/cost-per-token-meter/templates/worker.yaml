@@ -1,0 +1,58 @@
+{{- range $component := list "worker" "collector" }}
+{{- $v := index $.Values $component }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ctm.fullname" $ }}-{{ $component }}
+  labels: {{- include "ctm.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  replicas: {{ $v.replicas }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: {{- include "ctm.selector" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+  template:
+    metadata:
+      labels: {{- include "ctm.selector" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $component }}
+    spec:
+      {{- include "ctm.podCommon" $ | nindent 6 }}
+      {{- include "ctm.spread" (dict "ctx" $ "component" $component) | nindent 6 }}
+      terminationGracePeriodSeconds: 30   # leases are released on SIGTERM, the peer takes over
+      containers:
+        - name: {{ $component }}
+          image: {{ include "ctm.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: [{{ $component | quote }}]
+          ports: [{ name: metrics, containerPort: 9100 }]
+          env: {{- include "ctm.dbEnv" (dict "ctx" $ "direct" true "service" $component) | nindent 12 }}
+            {{- if eq $component "worker" }}
+            - name: CTM_RECOMPUTE_HOURS
+              value: {{ $v.recomputeHours | quote }}
+            - name: CTM_WORKER_INTERVAL_S
+              value: {{ $v.intervalSeconds | quote }}
+            {{- end }}
+          {{- if and (eq $component "collector") $v.extraEnvFromSecret }}
+          envFrom: [{ secretRef: { name: {{ $v.extraEnvFromSecret }} } }]
+          {{- end }}
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- toYaml $.Values.securityContext | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "ctm.fullname" $ }}-{{ $component }}
+  labels: {{- include "ctm.labels" $ | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "ctm.selector" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+{{- end }}

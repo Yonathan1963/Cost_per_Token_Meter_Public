@@ -1,0 +1,19 @@
+HA-07.1z61 | e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e
+summary58 wait10 stale_in_failed 0 median_writer_tps 317.6 first_recovered_failed_busy_missed_past_end [160, 0, 0, 0, 0, 0] started_p95_ms 9.279
+summary58 wait10_once stale_in_failed 0 median_writer_tps 319.20000000000005 first_recovered_failed_busy_missed_past_end [160, 0, 0, 0, 0, 0] started_p95_ms 9.897
+retry59 SQL released rollback ['Z7310', 'final'] snapshot OK kWh 25
+retry59 CTM released rollback ['Z7310', 'final'] snapshot OK kWh 25
+retry59 SQL released commit ['Z7310', 'final'] snapshot OK kWh 26
+retry59 CTM released commit ['Z7310', 'final'] snapshot OK kWh 26
+retry59 SQL persistent rollback ['Z7310', 'Z7310'] draft intact | no snapshot
+later60 SQL rollback new request final | measured kWh 25 | duplicate rejected | timestamp and snapshot stable
+retry59 CTM persistent rollback ['Z7310', 'Z7310'] draft intact | no snapshot
+later60 CTM rollback new request final | measured kWh 25 | duplicate rejected | timestamp and snapshot stable
+retry59 SQL persistent commit ['Z7310', 'Z7310'] draft intact | no snapshot
+later60 SQL commit new request final | measured kWh 26 | duplicate rejected | timestamp and snapshot stable
+retry59 CTM persistent commit ['Z7310', 'Z7310'] draft intact | no snapshot
+later60 CTM commit new request final | measured kWh 26 | duplicate rejected | timestamp and snapshot stable
+audit61 finals 31 transitions 31 snapshots 31 event ID differences 0 snapshot ID differences 0
+audit61 verified totals timestamps JSON and SHA256 31
+Final advisory lock check | sessions 65 66 remaining 0
+PASS HA-07.1z61 | 4 later commits | 4 duplicate checks | 4 recovered commits | 4 exhausted drafts | 4 verified held + pending pairs | 4 two-meter retries | 4 meter timeouts + 4 committed retries | 4 Wait10 commits under load | 320 scheduled paired requests | review summary58 | 20 single-attempt writer commits | 8 verified waits | 12 controls | 4 protected commits | 12 blocked | 8 outside | 12 released | baseline 2 early-check commits | baseline 14 accepted | guard 14 blocked | 2 headers and meter groups checked | 4 source changes | usage and energy checked | 4 multi commit holds | 2 multi commits | 24 trigger checks | 8 allowed | 16 blocked | 12 standalone comparisons | 10 baseline allowed | 10 guarded blocked | 2 valid controls | 4 commit holds | 2 positive controls | 12 snapshot trials | original intact | direct SQL concurrent gaps 0 | 2 automatic rollbacks | 2 automatic commits | verified finals 31 | temporary DB only

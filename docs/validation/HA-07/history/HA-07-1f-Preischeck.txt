@@ -1,0 +1,31 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+from collections import defaultdict
+from decimal import Decimal
+import subprocess, textwrap
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*args):
+    return subprocess.check_output(['git',*args]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('HEAD changed')
+src=git('cat-file','blob',rev+':src/ctm/engine/billing.py').splitlines()
+def part(a,b):
+    return textwrap.dedent('\n'.join(src[a-1:b]))
+code=compile('\n'.join([part(79,86),part(97,108),part(138,138)]),'billing-extract','exec')
+print('HA-07.1f | isolated usage line | synthetic price per million = 1000 USD')
+print('case | reference | measured quantity | expected USD | calculated USD | excess USD')
+for label,unique,measured in [('same',100,200),('partial',150,200),('independent',200,200)]:
+    env=dict(defaultdict=defaultdict,CLASS_COLUMNS=['input'],CLASS_LABEL={'input':'Input'},
+             prices={('d','input'):1000.0},kwh_dep={},eot_share={'d':{'input':1}},co2=0,
+             usage=[{'deployment_id':'d','app_id':'a','input':measured}])
+    exec(code,env)
+    line,=env['lines']
+    actual=Decimal(str(env['total']))
+    expected=Decimal(unique)*1000/1000000
+    if line['quantity']!=measured or actual!=Decimal('0.20'): raise SystemExit('Unexpected result')
+    print(f'{label} | {unique} | {measured} | {expected:.2f} | {actual:.2f} | {actual-expected:.2f}')
+print('END HA-07.1f | no database or invoice writes')
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1f' }
+}

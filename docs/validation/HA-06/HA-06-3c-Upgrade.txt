@@ -1,0 +1,64 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+    $hash = '3d832e03ececfefbd5676643e88a12c2210004d8d6e288ba7e7a9e7ac0549c26'
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) { throw 'Unexpected values file. No upgrade.' }
+    $k = @('--context','docker-desktop','--namespace','cnpg-system')
+    $h = @('--kube-context','docker-desktop','--namespace','cnpg-system')
+    function Get-CtmOperatorResource {
+        $raw = kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Query failed: $args" }
+        return ($raw | ConvertFrom-Json)
+    }
+    function Test-CtmDatabase {
+        $raw = kubectl --context docker-desktop get clusters.postgresql.cnpg.io -A -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Check CNPG cluster scope' }
+        $items = @(($raw | ConvertFrom-Json).items)
+        $cl = $items[0]
+        if ($items.Count -ne 1 -or $cl.metadata.name -ne 'ctm-pg' -or $cl.metadata.namespace -ne 'ctm-db-lab' -or $cl.status.currentPrimary -ne 'ctm-pg-2' -or $cl.status.targetPrimary -ne 'ctm-pg-2' -or $cl.status.readyInstances -ne 3) { throw 'Check database topology' }
+        $sql = "SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery() AND (SELECT count(*) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum')=2;"
+        $id = kubectl --context docker-desktop -n ctm-db-lab exec ctm-pg-2 -c postgres -- psql -XAtq -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0 -or $id -ne '7719903963431231519') { throw 'Check database identity and streams' }
+        Write-Host 'ctm-pg-2 primary | 3 Ready | 2 quorum streams'
+    }
+    $release = helm list @h --filter '^cnpg$' -o json
+    if ($LASTEXITCODE -ne 0) { throw 'Helm query failed' }
+    $r = @($release | ConvertFrom-Json)[0]
+    if ($r.status -ne 'deployed' -or $r.chart -ne 'cloudnative-pg-0.30.0' -or $r.revision -ne '1') { throw 'Expected deployed cnpg revision 1. No upgrade.' }
+    $dep = Get-CtmOperatorResource deployment cnpg-cloudnative-pg
+    if ($dep.spec.replicas -ne 1 -or $dep.status.availableReplicas -ne 1 -or $dep.spec.paused) { throw 'Review current deployment' }
+    $workers = @('desktop-worker','desktop-worker2','desktop-worker3')
+    foreach ($n in $workers) {
+        $node = Get-CtmOperatorResource node $n
+        if ($node.spec.unschedulable -or !($node.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }) -or ($node.spec.taints | Where-Object { $_.effect -in @('NoSchedule','NoExecute') })) { throw "Check $n" }
+    }
+    Test-CtmDatabase
+    $upgrade = @('cnpg','cnpg/cloudnative-pg','--version','0.30.0','--values',$file)
+    helm upgrade @upgrade @h --dry-run=server --hide-secret | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Helm preview failed. No upgrade.' }
+    Write-Host 'Applying Helm upgrade now'
+    helm upgrade @upgrade @h --wait=watcher --rollback-on-failure --timeout 5m
+    if ($LASTEXITCODE -ne 0) {
+        helm history cnpg @h
+        kubectl @k get deployments,pods,pdb -o wide
+        throw 'Review Helm status and rollback. Do not retry.'
+    }
+    kubectl @k rollout status deployment/cnpg-cloudnative-pg --timeout=180s
+    if ($LASTEXITCODE -ne 0) { throw 'Inspect rollout. Do not retry.' }
+    $valid = $false
+    for ($i=0; $i -lt 30; $i++) {
+        $pods = Get-CtmOperatorResource pods -l 'app.kubernetes.io/instance=cnpg,app.kubernetes.io/name=cloudnative-pg'
+        $ready = @($pods.items | Where-Object { !$_.metadata.deletionTimestamp -and ($_.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }) })
+        $places = @($ready | ForEach-Object { $_.spec.nodeName } | Sort-Object -Unique)
+        $lease = Get-CtmOperatorResource lease db9c8771.cnpg.io
+        $leader = @($ready | Where-Object { $lease.spec.holderIdentity -like ($_.metadata.name + '_*') })
+        $budget = Get-CtmOperatorResource pdb cnpg-cloudnative-pg
+        if ($ready.Count -eq 3 -and ($places -join ',') -eq ($workers -join ',') -and $leader.Count -eq 1 -and $budget.spec.minAvailable -eq 2 -and $budget.status.currentHealthy -eq 3 -and $budget.status.disruptionsAllowed -eq 1) { $valid=$true; break }
+        Start-Sleep -Seconds 2
+    }
+    helm history cnpg @h
+    kubectl @k get deployments,pods,pdb,leases -o wide
+    if (!$valid) { throw 'Review placement, lease and PDB. No automatic rollback for post-checks.' }
+    Test-CtmDatabase
+    Write-Host "PASS HA-06.3c | 3 workers | leader=$($leader[0].metadata.name) | PDB min=2" -ForegroundColor Green
+}

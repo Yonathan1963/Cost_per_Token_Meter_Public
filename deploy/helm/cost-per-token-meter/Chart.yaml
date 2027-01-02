@@ -1,0 +1,11 @@
+apiVersion: v2
+name: cost-per-token-meter
+description: Metering, cost allocation and billing per token for AI inference (draft reference application)
+type: application
+version: 0.2.0
+appVersion: "0.2.0"
+annotations:
+  license: "MIT"
+keywords: [ai, inference, metering, billing, finops, energy, tokens]
+maintainers:
+  - name: Antonius Klein

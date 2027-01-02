@@ -1,0 +1,73 @@
+& {
+    $ErrorActionPreference='Stop'
+    $dir=Join-Path $env:LOCALAPPDATA 'CTM-Lab\Backups\HA-06-7d-20261217-093552-0ddea8a99ba54177bd5cef5950bf0425'
+    $expected=@{
+        'globals.sql'='6B7326E6927150285F46623A35F03633D2AC42C2D5BC8403299F05ED695D120F'
+        'ctm.dump'='F0B5D797038387921509B4F7243321449737362E09915C80A1CD7CC80B062991'
+        'postgres.dump'='CF1DD07355CB997F2D7703F2A8BD5AE3D9AB5B154EE0309E2DFAC9D56EF0FBD7'
+    }
+    foreach ($f in $expected.Keys) {
+        $hash=(Get-FileHash -LiteralPath (Join-Path $dir $f) -Algorithm SHA256).Hash
+        if ($hash -ne $expected[$f]) { throw "Hash mismatch: $f" }
+        Write-Host "$f SHA256 OK"
+    }
+    $image='sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6'
+    $name='ctm-restore-'+[guid]::NewGuid().ToString('N')
+    $user='ctm_restore_admin'
+    $d=@('--context','desktop-linux')
+    Write-Host "Temporary container=$name"
+    $opts=@('run','-d','--pull=never','--name',$name,'--network','none',
+        '--tmpfs','/var/lib/postgresql/data:rw,size=512m',
+        '--mount',"type=bind,source=$dir,target=/backup,readonly",
+        '-e',"POSTGRES_USER=$user",'-e','POSTGRES_DB=postgres',
+        '-e',('POSTGRES_PASSWORD='+[guid]::NewGuid().ToString('N')),
+        $image,'postgres','-c','listen_addresses=')
+    $cid=docker @d @opts
+    if ($LASTEXITCODE -ne 0 -or $cid -notmatch '^[a-f0-9]{64}$') { throw "Check docker ps -a --filter name=$name" }
+    function Invoke-CtmRestoreExec {
+        docker @d exec $cid @args
+        if ($LASTEXITCODE -ne 0) { throw "Restore check failed: $($args[0])" }
+    }
+    try {
+        $ready=$false
+        for ($i=0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            $proc=docker @d exec $cid cat /proc/1/comm
+            if ($LASTEXITCODE -ne 0) { throw 'Check temporary container startup' }
+            if ($proc -eq 'postgres') {
+                docker @d exec $cid pg_isready -q -U $user -d postgres
+                if ($LASTEXITCODE -eq 0) { $ready=$true; break }
+            }
+        }
+        if (!$ready) { throw 'Temporary PostgreSQL startup timed out' }
+        $ps=@('psql','-XAtq','-v','ON_ERROR_STOP=1','-U',$user)
+        Invoke-CtmRestoreExec @ps -d postgres -c 'SHOW server_version;'
+        Invoke-CtmRestoreExec @ps -d postgres -f /backup/globals.sql
+        $roles=Invoke-CtmRestoreExec @ps -d postgres -c "SELECT count(*) FROM pg_roles WHERE rolname IN ('postgres','ctm','streaming_replica','cnpg_metrics_exporter') AND rolcanlogin;"
+        if ($roles -ne '4') { throw 'Review restored roles' }
+        Write-Host 'Four expected login roles found'
+        Invoke-CtmRestoreExec createdb -U $user -O ctm -T template0 ctm
+        foreach ($db in 'postgres','ctm') {
+            Invoke-CtmRestoreExec pg_restore -U $user --exit-on-error --single-transaction -d $db "/backup/$db.dump"
+            $n=Invoke-CtmRestoreExec @ps -d $db -c 'SELECT count(*) FROM pg_stat_user_tables;'
+            Write-Host "$db user_tables=$n"
+            if (($db -eq 'ctm' -and $n -ne '12') -or ($db -eq 'postgres' -and $n -ne '0')) { throw "Review tables in $db" }
+        }
+        $sql=@'
+SELECT format('SELECT %L, count(*) FROM %I.%I;',schemaname||'.'||relname,schemaname,relname)
+FROM pg_stat_user_tables ORDER BY schemaname,relname;
+'@
+        $queries=@(Invoke-CtmRestoreExec @ps -d ctm -c $sql)
+        if ($queries.Count -ne 12) { throw 'Review table list' }
+        foreach ($q in $queries) {
+            $row=Invoke-CtmRestoreExec @ps -d ctm -c $q
+            if ($row -notmatch '\|[0-9]+$') { throw 'Review row count' }
+            $row
+        }
+    } finally {
+        docker @d rm -f -v $cid | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Check cleanup of $name" }
+        Write-Host "Removed $name"
+    }
+    Write-Host 'PASS HA-06.7e | isolated restore | 4 roles | 12 tables readable | no switchover' -ForegroundColor Green
+}

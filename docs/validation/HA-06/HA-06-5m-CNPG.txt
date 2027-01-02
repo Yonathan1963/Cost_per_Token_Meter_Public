@@ -1,0 +1,76 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $old = $env:HELM_PLUGINS
+    $root = Join-Path $env:TEMP ('ctm-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $root | Out-Null
+    try {
+        $env:HELM_PLUGINS = Join-Path $root 'plugins'
+        $plugin = Join-Path $env:HELM_PLUGINS 'ctm-check'
+        New-Item -ItemType Directory -Path $plugin -Force | Out-Null
+        $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+        helm pull cnpg/cloudnative-pg --version 0.30.0 --destination $root
+        if ($LASTEXITCODE -ne 0) { throw 'Chart download failed' }
+        $chart = Join-Path $root 'cloudnative-pg-0.30.0.tgz'
+        $body = @'
+$ErrorActionPreference = 'Stop'
+try {
+    $text = [Console]::In.ReadToEnd()
+    $parts = [regex]::Split($text,'(?m)(?=^---[ \t]*\r?$)')
+    $hits = 0
+    foreach ($i in 0..($parts.Length-1)) {
+        $doc = $parts[$i]
+        if ($doc -cnotmatch '(?m)^kind: Deployment[ \t]*\r?$' -or
+            $doc -cnotmatch '(?m)^  name: cnpg-cloudnative-pg[ \t]*\r?$') { continue }
+        $hits++
+        $m = [regex]::Matches($doc,'(?m)^      containers:[ \t]*\r?$')
+        if ($m.Count -ne 1 -or $doc -cmatch '(?m)^      initContainers:') { throw 'Unexpected pod template' }
+        $nl = if ($doc.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $block = @('      initContainers:', '        - name: ctm-render-only', '          image: example.invalid/ctm:preview') -join $nl
+        $parts[$i] = $doc.Insert($m[0].Index, $block + $nl)
+    }
+    if ($hits -ne 1) { throw "Deployment matches: $hits" }
+    [Console]::Out.Write(($parts -join ''))
+} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+'@
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+        @'
+apiVersion: v1
+type: postrenderer/v1
+name: ctm-check
+version: 0.1.0
+runtime: subprocess
+runtimeConfig:
+  platformCommand:
+    - command: powershell.exe
+      args:
+        - -NoProfile
+        - -NonInteractive
+        - -EncodedCommand
+        - ENCODED
+'@ | ForEach-Object { $_.Replace('ENCODED',$encoded) } | Set-Content -LiteralPath (Join-Path $plugin 'plugin.yaml') -Encoding ASCII
+        $opts = @('cnpg',$chart,'--namespace','cnpg-system','--is-upgrade','--values',$file,'--set','webhook.startupProbe.failureThreshold=12')
+        $before = helm template @opts
+        if ($LASTEXITCODE -ne 0) { throw 'Baseline failed' }
+        $after = helm template @opts --post-renderer ctm-check
+        if ($LASTEXITCODE -ne 0) { throw 'Postrenderer failed' }
+        $block = "      initContainers:`n        - name: ctm-render-only`n          image: example.invalid/ctm:preview`n"
+        $text = $after -join "`n"
+        if ([regex]::Matches($text,[regex]::Escape($block)).Count -ne 1 -or
+            $text.Replace($block,'') -cne ($before -join "`n")) { throw 'Unexpected manifest differences' }
+        $dep = @(($text -split '(?m)^---[ \t]*$') | Where-Object { $_ -cmatch '(?m)^kind: Deployment[ \t]*$' })
+        if ($dep.Count -ne 1) { throw 'Expected one deployment' }
+        $json = $dep[0] | kubectl --context docker-desktop -n cnpg-system create --dry-run=client --validate=false -f - -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Client conversion failed' }
+        $obj = ConvertFrom-Json -InputObject ($json -join "`n")
+        $spec = $obj.spec.template.spec
+        $mgr = @($spec.containers | Where-Object { $_.name -eq 'manager' })
+        if ($obj.metadata.name -ne 'cnpg-cloudnative-pg' -or $obj.spec.replicas -ne 3 -or
+            @($spec.initContainers).Count -ne 1 -or $spec.initContainers[0].name -ne 'ctm-render-only' -or
+            $mgr.Count -ne 1 -or $mgr[0].startupProbe.failureThreshold -ne 12 -or
+            $mgr[0].startupProbe.periodSeconds -ne 5) { throw 'Unexpected deployment' }
+    } finally {
+        $env:HELM_PLUGINS = $old
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+    Write-Host 'PASS HA-06.5m | one dummy init | replicas=3 | threshold=12 | no rollout' -ForegroundColor Green
+}

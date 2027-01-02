@@ -1,0 +1,131 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','--namespace','cnpg-system','--request-timeout=15s')
+    function Get-CtmTlsObject {
+        $raw = & kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Read failed: $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    $node = Get-CtmTlsObject node desktop-worker
+    if ($node.spec.unschedulable -or !($node.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' })) { throw 'Worker not ready' }
+    $dep = Get-CtmTlsObject deployment cnpg-cloudnative-pg
+    if ($dep.status.availableReplicas -ne 3 -or $dep.spec.replicas -ne 3) { throw 'Check operator' }
+    $ca = Get-CtmTlsObject configmap kube-root-ca.crt
+    if (!$ca.data.'ca.crt') { throw 'CA missing' }
+    $svc = kubectl --context docker-desktop -n default get service kubernetes -o jsonpath='{.spec.clusterIP}'
+    if ($LASTEXITCODE -ne 0 -or $svc -ne '10.96.0.1') { throw 'Review API service' }
+    $tag = [guid]::NewGuid().ToString('N')
+    $name = "ctm-tls-$tag"
+    $manifest = @'
+{
+  "apiVersion": "v1",
+  "kind": "Pod",
+  "metadata": {
+    "name": "ctm-tls-PLACEHOLDER",
+    "namespace": "cnpg-system"
+  },
+  "spec": {
+    "restartPolicy": "Never",
+    "activeDeadlineSeconds": 150,
+    "automountServiceAccountToken": false,
+    "nodeSelector": {
+      "kubernetes.io/hostname": "desktop-worker"
+    },
+    "containers": [
+      {
+        "name": "ctm-api-tls",
+        "image": "python:3.12-alpine",
+        "imagePullPolicy": "IfNotPresent",
+        "command": [
+          "python3",
+          "-I",
+          "-B",
+          "-c",
+          "import os, socket, ssl, time, signal\nsignal.alarm(60)\nctx = ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')\nhost = os.environ['KUBERNETES_SERVICE_HOST']\nport = int(os.environ['KUBERNETES_SERVICE_PORT'])\nfor attempt in range(1, 16):\n    try:\n        with socket.create_connection((host, port), timeout=2) as raw:\n            with ctx.wrap_socket(raw, server_hostname=host):\n                print('API TLS OK', attempt, flush=True)\n                break\n    except ssl.SSLCertVerificationError:\n        raise\n    except OSError as exc:\n        print('API TLS retry', attempt, type(exc).__name__, flush=True)\n        if attempt == 15:\n            raise SystemExit(1)\n        time.sleep(2)"
+        ],
+        "resources": {
+          "requests": {
+            "cpu": "10m",
+            "memory": "32Mi"
+          },
+          "limits": {
+            "memory": "64Mi"
+          }
+        },
+        "securityContext": {
+          "allowPrivilegeEscalation": false,
+          "readOnlyRootFilesystem": true,
+          "runAsNonRoot": true,
+          "runAsUser": 65532,
+          "capabilities": {
+            "drop": [
+              "ALL"
+            ]
+          },
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "volumeMounts": [
+          {
+            "name": "ca",
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "readOnly": true
+          }
+        ]
+      }
+    ],
+    "volumes": [
+      {
+        "name": "ca",
+        "configMap": {
+          "name": "kube-root-ca.crt",
+          "items": [
+            {
+              "key": "ca.crt",
+              "path": "ca.crt"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
+'@
+    $manifest = $manifest.Replace('PLACEHOLDER',$tag)
+    Write-Host "HA-06.5o | temporary pod $name | desktop-worker | API service=$svc"
+    $raw = $manifest | kubectl @k create -f - -o json
+    if ($LASTEXITCODE -ne 0) { throw "Check pod $name. No automatic retry." }
+    $created = ConvertFrom-Json -InputObject ($raw -join "`n")
+    $uid = $created.metadata.uid
+    if (!$uid -or $created.metadata.name -ne $name) { throw "Check pod identity $name" }
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $last = ''
+        do {
+            $p = Get-CtmTlsObject pod $name
+            if ($p.metadata.uid -ne $uid) { throw 'Pod changed' }
+            $phase = $p.status.phase
+            if ($phase -ne $last) { Write-Host "Phase=$phase"; $last = $phase }
+            if ($phase -in @('Succeeded','Failed')) { break }
+            Start-Sleep -Seconds 2
+        } while ($clock.Elapsed.TotalSeconds -lt 180)
+        $st = @($p.status.containerStatuses | Where-Object { $_.name -eq 'ctm-api-tls' })
+        Write-Host "Node=$($p.spec.nodeName) Exit=$($st[0].state.terminated.exitCode) Reason=$($st[0].state.terminated.reason) ImageID=$($st[0].imageID)"
+        $logs = @(kubectl @k logs $name -c ctm-api-tls --timestamps)
+        $rc = $LASTEXITCODE
+        $logs
+        if ($phase -ne 'Succeeded' -or $p.spec.nodeName -ne 'desktop-worker' -or
+            $st.Count -ne 1 -or $st[0].state.terminated.exitCode -ne 0 -or
+            $rc -ne 0 -or @($logs -cmatch ' API TLS OK ([1-9]|1[0-5])$').Count -ne 1) {
+            kubectl @k get events --field-selector "involvedObject.uid=$uid" -o wide
+            throw 'Review probe output'
+        }
+    } finally {
+        $current = Get-CtmTlsObject pod $name
+        if ($current.metadata.uid -ne $uid) { throw 'Cleanup skipped: UID mismatch' }
+        kubectl @k delete pod $name --wait=true --timeout=30s
+        if ($LASTEXITCODE -ne 0) { throw "Check cleanup of $name" }
+    }
+    Write-Host 'PASS HA-06.5o | TLS on desktop-worker | pod removed | no rollout' -ForegroundColor Green
+}

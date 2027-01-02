@@ -1,0 +1,18 @@
+{{- if and (eq .Values.database.mode "cnpg") .Values.database.cnpg.scheduledBackup.enabled }}
+{{- $b := .Values.database.cnpg.scheduledBackup }}
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ include "ctm.pgcluster" . }}-daily
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $b.schedule | quote }}
+  backupOwnerReference: self
+  cluster:
+    name: {{ include "ctm.pgcluster" . }}
+  method: {{ $b.method }}
+  {{- if eq $b.method "plugin" }}
+  pluginConfiguration:
+    name: {{ $b.pluginName }}
+  {{- end }}
+{{- end }}

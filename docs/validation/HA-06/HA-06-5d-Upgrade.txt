@@ -1,0 +1,90 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+    $hash = '3d832e03ececfefbd5676643e88a12c2210004d8d6e288ba7e7a9e7ac0549c26'
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) { throw 'Unexpected values file. No upgrade.' }
+    $k = @('--context','docker-desktop','--namespace','cnpg-system')
+    $h = @('--kube-context','docker-desktop','--namespace','cnpg-system')
+    function Get-CtmOperatorResource {
+        $raw = kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Query failed: $args" }
+        return ($raw | ConvertFrom-Json)
+    }
+    function Test-CtmDatabase {
+        $raw = kubectl --context docker-desktop get clusters.postgresql.cnpg.io -A -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Check CNPG cluster scope' }
+        $items = @(($raw | ConvertFrom-Json).items)
+        $cl = $items[0]
+        if ($items.Count -ne 1 -or $cl.metadata.name -ne 'ctm-pg' -or $cl.metadata.namespace -ne 'ctm-db-lab' -or $cl.status.currentPrimary -ne 'ctm-pg-2' -or $cl.status.targetPrimary -ne 'ctm-pg-2' -or $cl.status.readyInstances -ne 3) { throw 'Check database topology' }
+        $sql = "SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery() AND (SELECT count(*) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum')=2;"
+        $id = kubectl --context docker-desktop -n ctm-db-lab exec ctm-pg-2 -c postgres -- psql -XAtq -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0 -or $id -ne '7719903963431231519') { throw 'Check database identity and streams' }
+        Write-Host 'ctm-pg-2 primary | 3 Ready | 2 quorum streams'
+    }
+    $change = @('--set','webhook.startupProbe.failureThreshold=12')
+    function Test-CtmRevision([int]$expected) {
+        $raw = helm history cnpg @h -o json
+        if ($LASTEXITCODE -ne 0) { throw 'History failed' }
+        $history = ConvertFrom-Json -InputObject ($raw -join "`n")
+        $rows = @($history | Sort-Object -Property { [int]$_.revision })
+        if ($rows.Count -eq 0) { throw 'Empty history' }
+        foreach ($entry in $rows) {
+            Write-Host "Revision=$($entry.revision) Status=$($entry.status) Chart=$($entry.chart)"
+        }
+        $r = $rows[-1]
+        if ($r.revision -ne $expected -or $r.status -ne 'deployed' -or $r.chart -ne 'cloudnative-pg-0.30.0') { throw "Expected latest revision $expected deployed cloudnative-pg-0.30.0. Found $($r.revision) $($r.status) $($r.chart)" }
+    }
+    $workers = @('desktop-worker','desktop-worker2','desktop-worker3')
+    foreach ($n in $workers) {
+        $node = Get-CtmOperatorResource node $n
+        if ($node.spec.unschedulable -or !($node.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }) -or ($node.spec.taints | Where-Object { $_.effect -in @('NoSchedule','NoExecute') })) { throw "Check $n" }
+    }
+
+    function Test-CtmState([int]$expected,[int]$limit) {
+        Test-CtmRevision $expected
+        $dep = Get-CtmOperatorResource deployment cnpg-cloudnative-pg
+        if ($dep.spec.replicas -ne 3 -or $dep.status.availableReplicas -ne 3 -or $dep.status.updatedReplicas -ne 3 -or $dep.spec.paused) { throw 'Check deployment' }
+    $valid = $false
+    for ($i=0; $i -lt 30; $i++) {
+        $pods = Get-CtmOperatorResource pods -l 'app.kubernetes.io/instance=cnpg,app.kubernetes.io/name=cloudnative-pg'
+        $ready = @($pods.items | Where-Object { !$_.metadata.deletionTimestamp -and ($_.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }) })
+        $places = @($ready | ForEach-Object { $_.spec.nodeName } | Sort-Object -Unique)
+        $lease = Get-CtmOperatorResource lease db9c8771.cnpg.io
+        $leader = @($ready | Where-Object { $lease.spec.holderIdentity -like ($_.metadata.name + '_*') })
+        $budget = Get-CtmOperatorResource pdb cnpg-cloudnative-pg
+        if ($ready.Count -eq 3 -and ($places -join ',') -eq ($workers -join ',') -and $leader.Count -eq 1 -and $budget.spec.minAvailable -eq 2 -and $budget.status.currentHealthy -eq 3 -and $budget.status.disruptionsAllowed -eq 1) { $valid=$true; break }
+        Start-Sleep -Seconds 2
+    }
+
+        if (!$valid) { throw 'Review placement, lease and PDB. Do not retry.' }
+        foreach ($pod in $ready) {
+            $m=@($pod.spec.containers | Where-Object { $_.name -eq 'manager' })
+            $probe=$m[0].startupProbe
+            Write-Host "$($pod.metadata.name) $($pod.spec.nodeName) threshold=$($probe.failureThreshold) period=$($probe.periodSeconds)"
+            if ($m.Count -ne 1 -or $probe.failureThreshold -ne $limit -or $probe.periodSeconds -ne 5 -or $probe.httpGet.path -ne '/readyz' -or $probe.httpGet.scheme -ne 'HTTPS' -or $probe.httpGet.port -ne 'webhook-server') { throw 'Review live probe' }
+        }
+        Write-Host "Operator leader=$($leader[0].metadata.name) node=$($leader[0].spec.nodeName)"
+        Test-CtmDatabase
+    }
+    $upgrade = @('cnpg','cnpg/cloudnative-pg','--version','0.30.0','--reuse-values')
+    Test-CtmRevision 2
+    helm upgrade @upgrade @h @change --dry-run=server --hide-secret | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Helm preview failed. No upgrade.' }
+    Test-CtmState 2 6
+    Write-Host 'Applying Helm upgrade now'
+    helm upgrade @upgrade @h @change --wait=watcher --rollback-on-failure --timeout 5m
+    if ($LASTEXITCODE -ne 0) {
+        helm history cnpg @h
+        kubectl @k get deployments,pods,pdb -o wide
+        throw 'Review Helm status and rollback. Do not retry.'
+    }
+    kubectl @k rollout status deployment/cnpg-cloudnative-pg --timeout=180s
+    if ($LASTEXITCODE -ne 0) { throw 'Inspect rollout. Do not retry.' }
+    helm history cnpg @h
+    kubectl @k get deployments,pods,pdb,leases -o wide
+
+    Test-CtmState 3 12
+    kubectl --context docker-desktop -n ctm-db-lab get pods -l cnpg.io/cluster=ctm-pg -o wide
+    if ($LASTEXITCODE -ne 0) { throw 'Check DB placement' }
+    Write-Host 'PASS HA-06.5d | revision 3 | 3 operators | threshold 12 | period 5s' -ForegroundColor Green
+}

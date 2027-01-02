@@ -1,0 +1,62 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $code = @'
+import copy,json,subprocess,tempfile,pathlib,uuid,sys
+def require(ok,msg):
+    if not ok: raise SystemExit(msg)
+def k(*args,data=None):
+    if args[0]!="get":
+        require(args[0] in ("patch","create") and "--dry-run=server" in args,"Dry run required")
+    r=subprocess.run(["kubectl.exe","--context=docker-desktop","--namespace=cnpg-system","--request-timeout=30s",*args,"-o","json"],input=json.dumps(data).encode() if data else b"",stdout=subprocess.PIPE)
+    require(r.returncode==0,"kubectl failed: "+args[0])
+    return json.loads(r.stdout)
+name="cnpg-cloudnative-pg"
+base=k("get","deployment",name)
+meta=base["metadata"]
+spec=copy.deepcopy(base["spec"])
+pod=spec["template"]["spec"]
+require(spec["replicas"]==3 and base["status"].get("availableReplicas")==3,"Review replicas")
+require(pod.get("serviceAccountName")==name and not pod.get("initContainers"),"Review service account or init containers")
+manager,=[c for c in pod["containers"] if c["name"]=="manager"]
+require(manager["startupProbe"]["failureThreshold"]==12 and manager["startupProbe"]["periodSeconds"]==5,"Check startup probe")
+init,vol=json.loads(r'''[{"name": "ctm-api-tls", "image": "docker.io/library/python@sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8", "imagePullPolicy": "IfNotPresent", "command": ["python3", "-I", "-B", "-c", "import os, socket, ssl, time, signal\nsignal.alarm(60)\nctx = ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')\nhost = os.environ['KUBERNETES_SERVICE_HOST']\nport = int(os.environ['KUBERNETES_SERVICE_PORT'])\nfor attempt in range(1, 16):\n    try:\n        with socket.create_connection((host, port), timeout=2) as raw:\n            with ctx.wrap_socket(raw, server_hostname=host):\n                print('API TLS OK', attempt, flush=True)\n                break\n    except ssl.SSLCertVerificationError:\n        raise\n    except OSError as exc:\n        print('API TLS retry', attempt, type(exc).__name__, flush=True)\n        if attempt == 15:\n            raise SystemExit(1)\n        time.sleep(2)"], "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "64Mi"}}, "securityContext": {"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "runAsNonRoot": true, "runAsUser": 65532, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "volumeMounts": [{"name": "ca", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": true}]}, {"name": "ca", "configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}}]''')
+init.update(terminationMessagePath="/dev/termination-log",terminationMessagePolicy="File")
+vol["configMap"]["defaultMode"]=420
+require(not any(v["name"]==vol["name"] for v in pod.get("volumes",[])),"Volume conflict")
+require(k("get","configmap","kube-root-ca.crt").get("data",{}).get("ca.crt"),"CA missing")
+pod.setdefault("volumes",[]).append(vol)
+pod["initContainers"]=[init]
+ops=[dict(op="test",path="/metadata/resourceVersion",value=meta["resourceVersion"])]
+for field in ("volumes","initContainers"):
+    ops.append(dict(op="add",path="/spec/template/spec/"+field,value=pod[field]))
+with tempfile.TemporaryDirectory() as tmp:
+    path=pathlib.Path(tmp)/"preview.json"
+    path.write_text(json.dumps(ops),encoding="ascii")
+    preview=k("patch","deployment",name,"--type=json","--dry-run=server","--patch-file",str(path))
+require(preview["spec"]==spec,"Additional deployment differences; stop")
+print("Deployment preview OK | only init and CA volume added")
+template=preview["spec"]["template"]
+pm=template["metadata"]
+candidate=dict(apiVersion="v1",kind="Pod",metadata=dict(name="ctm-preview-"+uuid.uuid4().hex,namespace="cnpg-system",labels=pm.get("labels",{}),annotations=pm.get("annotations",{})),spec=template["spec"])
+admitted=k("create","--dry-run=server","-f","-",data=candidate)["spec"]
+inits=admitted.get("initContainers",[])
+require(len(inits)==1 and inits[0]["name"]==init["name"] and inits[0]["image"]==init["image"] and inits[0]["command"]==init["command"],"Review admitted init")
+mounts=inits[0].get("volumeMounts",[])
+require(mounts==init["volumeMounts"],"Unexpected init mounts")
+ca,=[v for v in admitted["volumes"] if v["name"]==vol["name"]]
+require(ca["configMap"]["name"]=="kube-root-ca.crt" and ca["configMap"]["items"]==vol["configMap"]["items"],"Review CA")
+mgr,=[c for c in admitted["containers"] if c["name"]=="manager"]
+tokens={v["name"] for v in admitted["volumes"] if any("serviceAccountToken" in src for src in v.get("projected",{}).get("sources",[]))}
+require(any(m["name"] in tokens and m["mountPath"]==mounts[0]["mountPath"] for m in mgr.get("volumeMounts",[])),"Review manager token mount")
+print("Pod preview OK | init mount=CA only | manager token projection present")
+after=k("get","deployment",name)
+require(after["spec"]==base["spec"] and all(meta[x]==after["metadata"][x] for x in ("uid","generation")),"Live deployment changed; review")
+print("PASS HA-06.5v | unchanged deployment generation",meta["generation"],"| no rollout")
+'@
+    if (Get-Command py.exe -ErrorAction SilentlyContinue) {
+        $code | py.exe -3 -
+    } else {
+        $code | python.exe -
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Review preview. No upgrade.' }
+}

@@ -1,0 +1,65 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','-n','ctm-db-lab')
+    $exe = (Get-Command kubectl.exe -CommandType Application | Select-Object -First 1).Source
+    $image = 'sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6'
+    function Test-CtmSource {
+        $raw = & $exe @k get clusters.postgresql.cnpg.io ctm-pg -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Cluster query failed' }
+        $s = (ConvertFrom-Json -InputObject ($raw -join "`n")).status
+        if ($s.currentPrimary -ne 'ctm-pg-2' -or $s.targetPrimary -ne 'ctm-pg-2' -or $s.readyInstances -ne 3 -or $s.phase -ne 'Cluster in healthy state') { throw 'Review cluster' }
+        $sql = "SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery() AND (SELECT count(*) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum')=2;"
+        $id = & $exe @k exec ctm-pg-2 -c postgres -- psql -XAtq -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0 -or $id -ne '7719903963431231519') { throw 'Source check failed' }
+    }
+    function Export-CtmStream([string]$command,[string]$file) {
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo.FileName = $exe
+        $p.StartInfo.Arguments = "--context docker-desktop -n ctm-db-lab exec ctm-pg-2 -c postgres -- $command"
+        $p.StartInfo.UseShellExecute = $false
+        $p.StartInfo.RedirectStandardOutput = $true
+        $stream = [IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+        try {
+            if (!$p.Start()) { throw 'Cannot start kubectl' }
+            $p.StandardOutput.BaseStream.CopyTo($stream)
+            $p.WaitForExit()
+            if ($p.ExitCode -ne 0 -or $stream.Length -eq 0) { throw "Export failed $command" }
+        } finally {
+            $stream.Dispose()
+            $p.Dispose()
+        }
+    }
+    Test-CtmSource
+    $actual = docker --context desktop-linux image inspect postgres:16-alpine --format '{{.Id}}'
+    if ($LASTEXITCODE -ne 0 -or $actual -ne $image) { throw 'Review validation image' }
+    $dir = Join-Path $env:LOCALAPPDATA ('CTM-Lab\Backups\HA-06-7d-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($dir) | Out-Null
+    Write-Host "BackupDir=$dir"
+    $globalFile = Join-Path $dir 'globals.sql'
+    Export-CtmStream 'pg_dumpall -U postgres --globals-only --no-role-passwords --no-password' $globalFile
+    $content = [IO.File]::ReadAllText($globalFile)
+    if ($content -notmatch '(?m)^CREATE ROLE ctm;' -or $content -notmatch 'PostgreSQL database cluster dump complete') { throw 'Review globals export locally' }
+    Write-Host 'globals.sql OK | role passwords excluded'
+    $opts = @('--context','desktop-linux','run','--rm','--network','none','--read-only','--cap-drop=ALL','--mount',"type=bind,source=$dir,target=/backup,readonly",'--entrypoint','pg_restore',$image)
+    foreach ($db in 'ctm','postgres') {
+        $file = Join-Path $dir "$db.dump"
+        Export-CtmStream "pg_dump -U postgres --no-password --format=custom --dbname=$db" $file
+        $toc = @(docker @opts --list "/backup/$db.dump")
+        if ($LASTEXITCODE -ne 0 -or !($toc -match "^;\s+dbname: $db\s*$")) { throw "Review archive $db" }
+        $tables = @($toc | Where-Object { $_ -match '^\d+;\s+\d+\s+\d+ TABLE DATA ' }).Count
+        Write-Host "$db TABLE DATA entries=$tables"
+        if ($db -eq 'ctm' -and $tables -ne 12) { throw 'Review table count' }
+        docker @opts --file=/dev/null "/backup/$db.dump"
+        if ($LASTEXITCODE -ne 0) { throw "Archive read failed $db" }
+        Write-Host "$db archive read OK"
+    }
+    Test-CtmSource
+    $lines = foreach ($name in 'globals.sql','ctm.dump','postgres.dump') {
+        $file = Join-Path $dir $name
+        $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        Write-Host "$name Bytes=$((Get-Item -LiteralPath $file).Length) SHA256=$hash"
+        "$hash  $name"
+    }
+    [IO.File]::WriteAllLines((Join-Path $dir 'SHA256SUMS.txt'),[string[]]$lines,[Text.Encoding]::ASCII)
+    Write-Host 'PASS HA-06.7d | local logical exports | archives read | restore pending | no switchover' -ForegroundColor Green
+}

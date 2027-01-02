@@ -1,0 +1,51 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '3d832e03ececfefbd5676643e88a12c2210004d8d6e288ba7e7a9e7ac0549c26') { throw 'Check lab values' }
+    $h = @('--kube-context','docker-desktop','--namespace','cnpg-system')
+    $k = @('--context','docker-desktop','-n','cnpg-system')
+    $chart = @('cnpg','cnpg/cloudnative-pg','--version','0.30.0','--values',$file)
+    $change = @('--set','webhook.startupProbe.failureThreshold=12')
+    function Test-CtmRevisionTwo {
+        $raw = helm history cnpg @h -o json
+        if ($LASTEXITCODE -ne 0) { throw 'History failed' }
+        $history = ConvertFrom-Json -InputObject ($raw -join "`n")
+        $rows = @($history | Sort-Object -Property { [int]$_.revision })
+        if ($rows.Count -eq 0) { throw 'Empty history' }
+        foreach ($entry in $rows) {
+            Write-Host "Revision=$($entry.revision) Status=$($entry.status) Chart=$($entry.chart)"
+        }
+        $r = $rows[-1]
+        if ($r.revision -ne 2 -or $r.status -ne 'deployed' -or $r.chart -ne 'cloudnative-pg-0.30.0') { throw "Expected latest revision 2 deployed cloudnative-pg-0.30.0. Found $($r.revision) $($r.status) $($r.chart)" }
+    }
+    function Get-CtmPreviewSpec([int]$limit) {
+        $extra = @()
+        if ($limit -eq 12) { $extra = $change }
+        $yaml = helm template @chart @h --is-upgrade @extra
+        if ($LASTEXITCODE -ne 0) { throw 'Template failed' }
+        $docs = ($yaml -join "`n") -split '(?m)^---[ \t]*$'
+        $dep = @($docs | Where-Object { $_ -match '(?m)^kind: Deployment[ \t]*$' })
+        if ($dep.Count -ne 1) { throw 'Expected one deployment' }
+        $json = $dep[0] | kubectl @k create --dry-run=client -f - -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Deployment conversion failed' }
+        $obj = $json | ConvertFrom-Json
+        $s = $obj.spec
+        $m = @($s.template.spec.containers | Where-Object { $_.name -eq 'manager' })
+        if ($obj.metadata.name -ne 'cnpg-cloudnative-pg' -or $s.replicas -ne 3 -or $m.Count -ne 1) { throw 'Review deployment' }
+        $probe = $m[0].startupProbe
+        if ($probe.failureThreshold -ne $limit -or $probe.periodSeconds -ne 5 -or $probe.httpGet.path -ne '/readyz' -or $probe.httpGet.scheme -ne 'HTTPS' -or $probe.httpGet.port -ne 'webhook-server') { throw 'Unexpected probe' }
+        Write-Host "Rendered threshold=$limit period=5s replicas=3"
+        $probe.failureThreshold = 6
+        return ($s | ConvertTo-Json -Depth 80 -Compress)
+    }
+    Test-CtmRevisionTwo
+    $baseline = Get-CtmPreviewSpec 6
+    $candidate = Get-CtmPreviewSpec 12
+    if ($baseline -cne $candidate) { throw 'Additional deployment differences. Review.' }
+    helm upgrade @chart @h @change --dry-run=server --hide-secret | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Helm preview failed' }
+    Test-CtmRevisionTwo
+    kubectl @k get pods,leases,pdb -o wide
+    if ($LASTEXITCODE -ne 0) { throw 'Status query failed' }
+    Write-Host 'PASS HA-06.5c | rendered deployment differs only in startup threshold | revision 2 | no rollout' -ForegroundColor Green
+}

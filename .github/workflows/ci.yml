@@ -1,0 +1,193 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create isolated test environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          venv="$(mktemp -d "$RUNNER_TEMP/ctm-test.XXXXXXXX")"
+          python -m venv "$venv"
+          echo "$venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
+      - name: Install
+        run: pip install -e ".[dev,validation]"
+      - name: Check combined dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(command -v python)" = "$VIRTUAL_ENV/bin/python"
+          python -m pip install "packaging>=24"
+          python -m pip check
+          test "$(command -v ruff)" = "$VIRTUAL_ENV/bin/ruff"
+          test "$(command -v pytest)" = "$VIRTUAL_ENV/bin/pytest"
+      - name: Lint
+        run: ruff check src tests
+      - name: Check YAML events in the combined profile
+        run: python -I -B .github/scripts/check_yaml.py --prefix "$VIRTUAL_ENV" --mode ordinary
+      - name: Run packaging checker regression tests
+        run: python -I -B .github/scripts/test_ci_checkers.py
+      - name: Create non-superuser role (row-level security must apply)
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -c "CREATE ROLE ctm LOGIN PASSWORD 'ctm' NOSUPERUSER"
+          psql -h localhost -U postgres -c "CREATE DATABASE ctm OWNER ctm"
+      - name: Create one database account per service
+        env:
+          PGHOST: localhost
+          PGPASSWORD: postgres
+          CTM_DB_API_PASSWORD: ctm_api
+          CTM_DB_WORKER_PASSWORD: ctm_worker
+          CTM_DB_COLLECTOR_PASSWORD: ctm_collector
+        run: sh db/accounts/create.sh
+      - name: Tests
+        env:
+          CTM_TEST_DATABASE_URL: postgresql://ctm:ctm@localhost:5432/ctm
+          CTM_TEST_ACCOUNTS: required
+        run: pytest -q
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t cost-per-token-meter:ci .
+      - name: Smoke test
+        run: docker run --rm --entrypoint python cost-per-token-meter:ci -c "import ctm.api.main; print('ok')"
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint chart
+        run: |
+          helm lint deploy/helm/cost-per-token-meter
+          helm lint deploy/helm/cost-per-token-meter --set demo.enabled=true,serviceMonitor.enabled=true,api.ingress.enabled=true
+          helm lint deploy/helm/cost-per-token-meter --set database.separateAccounts=true
+          helm lint deploy/helm/cost-per-token-meter -f deploy/lab/docker-desktop-values.yaml
+          helm template ctm deploy/helm/cost-per-token-meter > /dev/null
+
+  packaging:
+    name: packaging (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build one clean project wheel
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/ctm-packaging.XXXXXXXX")"
+          echo "CTM_LAB=$work" >> "$GITHUB_ENV"
+          mkdir "$work/source" "$work/dist"
+          git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$work/source"
+          cd "$work"
+          python -m venv harness
+          h="$work/harness/bin/python"
+          "$h" -m pip install -q --report harness.json build "packaging>=24" "PyYAML>=6.0.5,<7"
+          "$h" -m pip check
+          "$h" -I -c 'import platform, sys; print(platform.platform(), sys.version)'
+          "$h" -m pip --version
+          "$h" -m build --wheel --outdir "$work/dist" "$work/source"
+          shopt -s nullglob
+          wheels=("$work"/dist/*.whl)
+          test "${#wheels[@]}" -eq 1
+          echo "CTM_WHEEL=${wheels[0]}" >> "$GITHUB_ENV"
+          "$h" -I -B source/.github/scripts/check_packaging.py --source source/pyproject.toml --wheel-dir dist --negative-control
+      - name: Verify base wheel and editable development profile
+        run: |
+          set -euo pipefail
+          cd "$CTM_LAB"
+          python -m venv base
+          python -m venv dev
+          base="$CTM_LAB/base/bin/python"
+          dev="$CTM_LAB/dev/bin/python"
+          "$base" -m pip install -q --report base.json "$CTM_WHEEL"
+          "$base" -I -B source/.github/scripts/check_installation.py --prefix "$CTM_LAB/base" --profile base --wheel "$CTM_WHEEL" --report base.json
+          "$dev" -m pip install -q --report dev.json -e "$CTM_LAB/source[dev]"
+          "$dev" -m pip check
+          "$dev" -I -B -m pytest --version
+          "$CTM_LAB/dev/bin/ruff" --version
+      - name: Verify minimum and ordinary validation profiles
+        run: |
+          set -euo pipefail
+          cd "$CTM_LAB"
+          h="$CTM_LAB/harness/bin/python"
+          uri="$("$h" -I -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$CTM_WHEEL")"
+          echo 'PyYAML==6.0.5' > minimum.txt
+          for mode in minimum ordinary; do
+            echo "Checking $mode"
+            prefix="$CTM_LAB/$mode"
+            python -m venv "$prefix"
+            py="$prefix/bin/python"
+            constraints=()
+            if [[ "$mode" == minimum ]]; then constraints=(-c minimum.txt); fi
+            "$py" -m pip install -q --report "$mode.json" "${constraints[@]}" "cost-per-token-meter[validation] @ $uri"
+            "$py" -I -B source/.github/scripts/check_installation.py --prefix "$prefix" --profile validation --wheel "$CTM_WHEEL" --report "$mode.json"
+            "$h" -I -B source/.github/scripts/check_yaml.py --prefix "$prefix" --mode "$mode"
+          done
+      - name: Summarize sanitized package evidence
+        run: |
+          set -euo pipefail
+          cd "$CTM_LAB"
+          harness/bin/python -I -B - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          print("Revision", os.environ["GITHUB_SHA"])
+          versions = {}
+          for label in ("harness", "base", "dev", "minimum", "ordinary"):
+              report = json.loads(pathlib.Path(label + ".json").read_bytes())
+              print(label, "pip", report["pip_version"])
+              for item in report["install"]:
+                  name = item["metadata"]["name"]
+                  version = item["metadata"]["version"]
+                  sha = item["download_info"].get("archive_info", {}).get("hashes", {}).get("sha256")
+                  if not re.fullmatch(r"[a-zA-Z0-9._-]+", name) or not re.fullmatch(r"[a-zA-Z0-9._+!-]+", version):
+                      raise SystemExit("Unexpected package identifier")
+                  if not re.fullmatch(r"[0-9a-f]{64}", sha or ""):
+                      if label != "dev" or not item["download_info"].get("dir_info", {}).get("editable"):
+                          raise SystemExit("Missing artifact hash")
+                      sha = "editable"
+                  print(label, name, version, sha)
+                  if name.lower() == "pyyaml":
+                      versions[label] = version
+          print("Same PyYAML selection", versions["minimum"] == versions["ordinary"])
+          PY

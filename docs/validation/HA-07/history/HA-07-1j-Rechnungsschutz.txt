@@ -1,0 +1,155 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+import ast, subprocess, re
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*a):
+    return subprocess.check_output(['git',*a]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('HEAD changed')
+paths=git('ls-tree','-r','--name-only',rev,'db/migrations').splitlines()
+paths=[p for p in paths if p.endswith('.sql')]
+if paths!=['db/migrations/0001_schema_v1_3.sql','db/migrations/0002_application.sql']:
+    raise SystemExit('Review migrations: '+str(paths))
+print('HA-07.1j | '+rev,flush=True)
+sql="""BEGIN;
+CREATE ROLE labuser NOSUPERUSER NOBYPASSRLS;
+CREATE SCHEMA lab AUTHORIZATION labuser;
+SET LOCAL ROLE labuser;
+SET LOCAL search_path=lab;
+SET LOCAL ctm.role='system';
+SET LOCAL ctm.actor='migration';
+"""
+import hashlib
+for path in paths:
+    raw=subprocess.check_output(['git','cat-file','blob',rev+':'+path])
+    print(path,hashlib.sha256(raw).hexdigest())
+    sql+=raw.decode('utf-8-sig')+"\n"
+sql+="""
+SET LOCAL ctm.actor='test';
+SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user;
+INSERT INTO tenant(tenant_id,name) VALUES ('t','Lab');
+INSERT INTO invoice(invoice_id,tenant_id,period_start,period_end,status,total)
+VALUES ('F','t','2026-01-01','2026-01-02','draft',1),('D','t','2026-01-02','2026-01-03','draft',1);
+INSERT INTO invoice_line(invoice_id,line_no,amount) VALUES ('F',1,1),('D',3,1);
+UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id='F';
+INSERT INTO invoice(invoice_id,tenant_id,period_start,period_end,status,total)
+VALUES ('E','t','2026-01-03','2026-01-04','draft',0);
+CREATE TEMP TABLE results(seq int,label text,result text);
+SELECT 'baseline';
+DO $test$
+DECLARE r record; n int;
+BEGIN
+ IF NOT EXISTS(SELECT FROM invoice WHERE invoice_id='F' AND status='final') THEN RAISE EXCEPTION 'fixture failed'; END IF;
+ FOR r IN SELECT * FROM (VALUES
+ (1,'draft_control',$q$UPDATE invoice_line SET amount=2 WHERE invoice_id='D'$q$),
+ (2,'header_update',$q$UPDATE invoice SET total=2 WHERE invoice_id='F'$q$),
+ (3,'header_delete',$q$DELETE FROM invoice WHERE invoice_id='F'$q$),
+ (4,'line_update',$q$UPDATE invoice_line SET amount=2 WHERE invoice_id='F'$q$),
+ (5,'line_delete',$q$DELETE FROM invoice_line WHERE invoice_id='F'$q$),
+ (6,'line_insert',$q$INSERT INTO invoice_line(invoice_id,line_no,amount) VALUES ('F',2,1)$q$),
+ (7,'line_move',$q$UPDATE invoice_line SET invoice_id='F' WHERE invoice_id='D' AND line_no=3$q$),
+ (8,'move_from_final',$q$UPDATE invoice_line SET invoice_id='E' WHERE invoice_id='F'$q$),
+ (9,'draft_insert',$q$INSERT INTO invoice_line(invoice_id,line_no,amount) VALUES ('D',2,1)$q$),
+ (10,'draft_move',$q$UPDATE invoice_line SET invoice_id='E' WHERE invoice_id='D'$q$),
+ (11,'draft_delete',$q$DELETE FROM invoice_line WHERE invoice_id='D'$q$)
+ ) AS cases(seq,label,stmt) ORDER BY seq LOOP
+ BEGIN
+   EXECUTE r.stmt;
+   GET DIAGNOSTICS n=ROW_COUNT;
+   IF n<>1 THEN RAISE EXCEPTION 'Unexpected row count %',n; END IF;
+   RAISE EXCEPTION USING ERRCODE='Z9001', MESSAGE='undo trial';
+ EXCEPTION WHEN SQLSTATE 'Z9001' THEN
+   INSERT INTO results VALUES(r.seq,r.label,'ALLOWED');
+ WHEN raise_exception THEN
+   IF SQLERRM NOT LIKE 'invoice F is final%' THEN RAISE; END IF;
+   INSERT INTO results VALUES(r.seq,r.label,'BLOCKED');
+ END;
+ END LOOP;
+END $test$;
+SELECT label,result FROM results ORDER BY seq;
+TRUNCATE results;
+CREATE FUNCTION lab.check_line_parents() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE src text; dst text; parent record; seen int:=0;
+BEGIN
+ IF TG_OP <> 'INSERT' THEN src:=OLD.invoice_id; END IF;
+ IF TG_OP <> 'DELETE' THEN dst:=NEW.invoice_id; END IF;
+ FOR parent IN SELECT invoice_id,status FROM lab.invoice
+    WHERE invoice_id IN (src,dst) ORDER BY invoice_id FOR UPDATE LOOP
+   seen:=seen+1;
+   IF parent.status='final' THEN
+     RAISE EXCEPTION 'invoice % is final and its lines cannot be changed',parent.invoice_id;
+   END IF;
+   IF parent.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION 'unexpected status'; END IF;
+ END LOOP;
+ IF seen <> (CASE WHEN src IS NOT NULL AND dst IS NOT NULL AND src<>dst THEN 2 ELSE 1 END)
+ THEN RAISE EXCEPTION 'missing or invisible invoice'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER invoice_line_guard ON lab.invoice_line;
+CREATE TRIGGER invoice_line_guard BEFORE INSERT OR UPDATE OR DELETE ON lab.invoice_line
+FOR EACH ROW EXECUTE FUNCTION lab.check_line_parents();
+SELECT 'candidate';
+DO $test$
+DECLARE r record; n int;
+BEGIN
+ IF NOT EXISTS(SELECT FROM invoice WHERE invoice_id='F' AND status='final') THEN RAISE EXCEPTION 'fixture failed'; END IF;
+ FOR r IN SELECT * FROM (VALUES
+ (1,'draft_control',$q$UPDATE invoice_line SET amount=2 WHERE invoice_id='D'$q$),
+ (2,'header_update',$q$UPDATE invoice SET total=2 WHERE invoice_id='F'$q$),
+ (3,'header_delete',$q$DELETE FROM invoice WHERE invoice_id='F'$q$),
+ (4,'line_update',$q$UPDATE invoice_line SET amount=2 WHERE invoice_id='F'$q$),
+ (5,'line_delete',$q$DELETE FROM invoice_line WHERE invoice_id='F'$q$),
+ (6,'line_insert',$q$INSERT INTO invoice_line(invoice_id,line_no,amount) VALUES ('F',2,1)$q$),
+ (7,'line_move',$q$UPDATE invoice_line SET invoice_id='F' WHERE invoice_id='D' AND line_no=3$q$),
+ (8,'move_from_final',$q$UPDATE invoice_line SET invoice_id='E' WHERE invoice_id='F'$q$),
+ (9,'draft_insert',$q$INSERT INTO invoice_line(invoice_id,line_no,amount) VALUES ('D',2,1)$q$),
+ (10,'draft_move',$q$UPDATE invoice_line SET invoice_id='E' WHERE invoice_id='D'$q$),
+ (11,'draft_delete',$q$DELETE FROM invoice_line WHERE invoice_id='D'$q$)
+ ) AS cases(seq,label,stmt) ORDER BY seq LOOP
+ BEGIN
+   EXECUTE r.stmt;
+   GET DIAGNOSTICS n=ROW_COUNT;
+   IF n<>1 THEN RAISE EXCEPTION 'Unexpected row count %',n; END IF;
+   RAISE EXCEPTION USING ERRCODE='Z9001', MESSAGE='undo trial';
+ EXCEPTION WHEN SQLSTATE 'Z9001' THEN
+   INSERT INTO results VALUES(r.seq,r.label,'ALLOWED');
+ WHEN raise_exception THEN
+   IF SQLERRM NOT LIKE 'invoice F is final%' THEN RAISE; END IF;
+   INSERT INTO results VALUES(r.seq,r.label,'BLOCKED');
+ END;
+ END LOOP;
+END $test$;
+SELECT label,result FROM results ORDER BY seq;
+ROLLBACK;
+"""
+docker=['docker','--context','desktop-linux']
+image=subprocess.check_output(docker+['image','inspect','postgres:16-alpine','--format','{{.Id}}'],text=True).strip()
+print('Image='+image,flush=True)
+shell="""set -eu
+export PGDATA=/tmp/ctmdata
+initdb -D "$PGDATA" -A trust --locale=C >/dev/null
+pg_ctl -D "$PGDATA" -o "-k /tmp -c listen_addresses=" -l /tmp/pglog -w start >/dev/null || { cat /tmp/pglog >&2; exit 1; }
+psql -h /tmp -d postgres -XAtq -v ON_ERROR_STOP=1 -c 'SHOW server_version'
+psql -h /tmp -d postgres -XAtq -v ON_ERROR_STOP=1
+pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
+"""
+r=subprocess.run(docker+['run','--rm','-i','--network','none','--user','postgres','--entrypoint','sh',image,'-c',shell],input=sql.encode(),stdout=subprocess.PIPE,timeout=120)
+lines=r.stdout.decode().splitlines()
+print(*lines,sep='\n')
+if r.returncode or not lines or not lines[0].startswith('16.'):
+    raise SystemExit('Review PostgreSQL result')
+checks=[x for x in lines if x.endswith(('|BLOCKED','|ALLOWED'))]
+labels='draft_control header_update header_delete line_update line_delete line_insert line_move move_from_final draft_insert draft_move draft_delete'.split()
+def expected(allowed):
+    return [label+('|ALLOWED' if i in allowed else '|BLOCKED') for i,label in enumerate(labels,1)]
+draft={1,9,10,11}
+if 'labuser|f|f' not in lines or checks[:11]!=expected(draft|{6,7}):
+    raise SystemExit('Review baseline')
+if checks[11:]!=expected(draft):
+    raise SystemExit('Review candidate')
+print('PASS HA-07.1j | baseline reproduced | 7 blocked | 4 draft controls allowed | rollback')
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1j' }
+}

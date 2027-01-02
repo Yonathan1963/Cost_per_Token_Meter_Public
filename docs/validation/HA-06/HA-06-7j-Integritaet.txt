@@ -1,0 +1,68 @@
+& {
+    $ErrorActionPreference='Stop'
+    $k=@('--context','docker-desktop','--request-timeout=25s')
+    $db='ctm-db-lab'
+    $tag='6a7a75488d6d4e368971f7da6440dbb5'
+    $file=Join-Path $env:LOCALAPPDATA "CTM-Lab\Measurements\ha067i-$tag.log"
+    $schema="ha067i_$tag"
+    function Get-CtmCheck {
+        $raw=kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Read failed $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    function Read-CtmCheck($pod,$sql) {
+        $r=kubectl @k -n $db exec $pod -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0) { throw "SQL failed $pod" }
+        $r
+    }
+    $events=@(Get-Content -LiteralPath $file -Encoding UTF8 | Where-Object { $_ -match '^(ACK|UNKNOWN) ' })
+    if ($events.Count -ne 1200) { throw 'Review client log length' }
+    $expected=@()
+    $unknown=@()
+    for ($i=1;$i -le 1200;$i++) {
+        $line=$events[$i-1]
+        if ($line -cnotmatch '^(ACK|UNKNOWN) ([0-9]+) ([0-9.]+) ([0-9.]+) ([0-9.]+)$') { throw "Invalid line $i" }
+        $kind,$key,$start,$end,$value=$line.Split(' ')
+        if ($key -cne "$i") { throw "Sequence error $i" }
+        if ($i -ge 52 -and $i -le 76) {
+            if ($kind -ne 'UNKNOWN') { throw "Expected UNKNOWN $i" }
+            $unknown+=$value
+        } else {
+            if ($kind -ne 'ACK') { throw "Expected ACK $i" }
+            $expected+="$key|$value"
+        }
+        if ($i -in @(51,52,76,77)) { Write-Host $line }
+    }
+    $unknown | Group-Object | Select-Object Name,Count | Format-Table
+    $expected | ForEach-Object { ($_ -split '\|')[1] } | Group-Object | Select-Object Name,Count | Format-Table
+    function Test-CtmPrimaryState {
+        $cl=(Get-CtmCheck clusters.postgresql.cnpg.io ctm-pg -n $db).status
+        if ($cl.currentPrimary -ne 'ctm-pg-1' -or $cl.targetPrimary -ne 'ctm-pg-1' -or $cl.readyInstances -ne 3 -or $cl.phase -ne 'Cluster in healthy state') { throw 'Review current roles and health' }
+        $slices=(Get-CtmCheck endpointslices -n $db -l kubernetes.io/service-name=ctm-pg-rw).items
+        $ready=@($slices | ForEach-Object { $_.endpoints } | Where-Object { $_.conditions.ready -eq $true })
+        if ($ready.Count -ne 1 -or $ready[0].targetRef.name -ne 'ctm-pg-1') { throw 'Review RW endpoint' }
+    }
+    Test-CtmPrimaryState
+    foreach ($pod in 'ctm-pg-1','ctm-pg-2','ctm-pg-3') {
+        $role=if ($pod -eq 'ctm-pg-1') { 'f' } else { 't' }
+        $id=Read-CtmCheck $pod 'SELECT system_identifier,pg_is_in_recovery() FROM pg_control_system();'
+        if ($id -ne "7719903963431231519|$role") { throw "Review identity or role $pod" }
+        $actual=@(Read-CtmCheck $pod "SELECT id,host(source_ip) FROM $schema.probe ORDER BY id;")
+        if ($actual.Count -ne 1175 -or ($actual -join ',') -cne ($expected -join ',')) {
+            Compare-Object $expected $actual | Select-Object -First 12 | Out-Host
+            throw "ID or server mismatch $pod"
+        }
+        Write-Host "$pod | 1175/1175 ACK IDs and IPs match | 25 UNKNOWN absent"
+    }
+    $streams=@(Read-CtmCheck ctm-pg-1 "SELECT application_name,pg_wal_lsn_diff(pg_current_wal_lsn(),replay_lsn) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' ORDER BY application_name;")
+    $streams
+    if (($streams -join ',') -ne 'ctm-pg-2|0,ctm-pg-3|0') { throw 'Review replication snapshot' }
+    $lease=(Get-CtmCheck lease db9c8771.cnpg.io -n cnpg-system).spec
+    $dep=Get-CtmCheck deployment cnpg-cloudnative-pg -n cnpg-system
+    $op=Get-CtmCheck pod cnpg-cloudnative-pg-5d5f685494-h5zrp -n cnpg-system
+    $m=$op.status.containerStatuses[0]
+    Write-Host "Leader=$($lease.holderIdentity) Renew=$($lease.renewTime) ManagerRestarts=$($m.restartCount)"
+    if ($dep.status.availableReplicas -ne 3 -or !$m.ready -or $m.restartCount -ne 1) { throw 'Review operator recovery' }
+    Test-CtmPrimaryState
+    Write-Host 'PASS HA-06.7j | exact ID/IP match on 3 instances | read only' -ForegroundColor Green
+}

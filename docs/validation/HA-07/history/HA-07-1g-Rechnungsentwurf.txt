@@ -1,0 +1,63 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+import subprocess, sqlite3, datetime as dt
+from collections import defaultdict
+from decimal import Decimal
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*args):
+    return subprocess.check_output(['git',*args]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('HEAD changed')
+src=git('cat-file','blob',rev+':src/ctm/engine/billing.py').splitlines()
+class BillingError(Exception): pass
+class Resolver:
+    @staticmethod
+    def load(cur): return {'emission.kg_co2_per_kwh':0}
+CLASS_COLUMNS=['input','cache_write','cache_read','output','reasoning']
+CLASS_LABEL={k:k for k in CLASS_COLUMNS}
+exec(compile('\n'.join(src[25:150]),'billing.py','exec'))
+class Cursor(sqlite3.Cursor):
+    def execute(self,q,args=()):
+        # One price and one weight row only. No energy rows in this test.
+        q=q.replace('DISTINCT ON (deployment_id, token_class)','').replace('DISTINCT ON (deployment_id)','')
+        q=q.replace("date_trunc('hour', ts_start)",'ts_start').replace('%s','?')
+        return super().execute(q,tuple(x.isoformat() if isinstance(x,dt.date) else x for x in args))
+db=sqlite3.connect(':memory:')
+db.row_factory=lambda c,r:dict(zip([d[0] for d in c.description],r))
+cur=db.cursor(factory=Cursor)
+cur.executescript("""
+CREATE TABLE tenant(tenant_id,currency);
+INSERT INTO tenant VALUES ('t','USD');
+CREATE TABLE tenant_contract(tenant_id,valid_from);
+CREATE TABLE rate_card(rate_card_id,deployment_id,token_class,price_per_million,valid_from);
+INSERT INTO rate_card VALUES ('standard','d','input',1000,'2026-01-01');
+CREATE TABLE token_weight(deployment_id,valid_from,w_input,w_cache_write,w_cache_read,w_output,w_reasoning);
+INSERT INTO token_weight VALUES ('d','2026-01-01',1,1,1,1,1);
+CREATE TABLE v_usage_energy(deployment_id,ts_start,tenant_id,facility_kwh,useful_eot);
+CREATE TABLE usage_interval(tenant_id,ts_start,deployment_id,app_id,input_tokens,cache_write_tokens,cache_read_tokens,output_tokens,reasoning_tokens,failed_requests,source);
+CREATE TABLE invoice(invoice_id PRIMARY KEY,tenant_id,period_start,period_end,status,currency,total);
+CREATE TABLE invoice_line(invoice_id,line_no,deployment_id,app_id,token_class,quantity,unit_price_per_million,amount,info_kwh,info_co2_kg,line_type,description,PRIMARY KEY(invoice_id,line_no));
+""")
+print('HA-07.1g | SQLite memory | token tariff | synthetic USD 1000/M')
+period=('t',dt.date(2026,12,17),dt.date(2026,12,18))
+for name,ids in [('gateway',''),('same','AB'),('partial','BC'),('independent','CD')]:
+    cur.execute('DELETE FROM usage_interval')
+    for origin,events in [('gateway','AB'),('request_rollup',ids)]:
+        if events:
+            cur.execute("INSERT INTO usage_interval VALUES ('t','2026-12-17T10:00:00+00:00','d','a',?,0,0,0,0,0,?)",(50*len(events),origin))
+    reference=Decimal(len(set('AB'+ids)))*Decimal('0.05')
+    qty=100+50*len(ids)
+    for attempt in (1,2):
+        result=generate(cur,*period)
+        inv,=cur.execute('SELECT * FROM invoice').fetchall()
+        line,=cur.execute('SELECT * FROM invoice_line').fetchall()
+        amount=Decimal(str(inv['total']))
+        if not (inv['status']=='draft' and inv['currency']=='USD' and inv['invoice_id']==line['invoice_id']==result['invoice_id'] and line['quantity']==qty and inv['total']==line['amount']==result['total'] and amount==Decimal(qty)/1000):
+            raise SystemExit('Review draft '+name)
+    print(f'{name} | qty={qty} expected={reference:.2f} draft={amount:.2f} excess={amount-reference:.2f} | repeat OK')
+db.close()
+print('END HA-07.1g | no persistent writes')
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1g' }
+}

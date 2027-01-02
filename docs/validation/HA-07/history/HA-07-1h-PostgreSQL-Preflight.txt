@@ -1,0 +1,40 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $code = @'
+import sys, subprocess, importlib.metadata as md, json, hashlib, re
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*args):
+    return subprocess.check_output(['git',*args]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev:
+    raise SystemExit('HEAD changed - review required')
+print('HA-07.1h | READ ONLY |',rev,'Python',sys.version.split()[0])
+for pkg in ['psycopg','psycopg-binary','psycopg-pool','pydantic','pydantic-settings','openpyxl','pytest']:
+    try: print(pkg,md.version(pkg))
+    except md.PackageNotFoundError: print(pkg,'not found in isolated Python')
+for tag in ['postgres:16-alpine','cost-per-token-meter:local','python:3.12-slim']:
+    p=subprocess.run(['docker','--context','desktop-linux','image','inspect',tag,'--format','{{.Id}} {{.Os}}/{{.Architecture}}'],capture_output=True,text=True)
+    print(tag,p.stdout.strip() if not p.returncode else 'unavailable or inspect failed')
+paths=git('ls-tree','-r','--name-only',rev).splitlines()
+def read(path):
+    return git('cat-file','blob',rev+':'+path)
+for path in paths:
+    if path.startswith('db/migrations/') and path.endswith('.sql'):
+        print(path,hashlib.sha256(subprocess.check_output(['git','cat-file','blob',rev+':'+path])).hexdigest())
+    if path.startswith('db/init/') or path.startswith('workbook-template/') and path.endswith('.xlsx'):
+        print(path)
+for path,limit in [('tests/conftest.py',160),('src/ctm/migrate.py',100),('src/ctm/engine/billing.py',25),('src/ctm/engine/parameters.py',85),('src/ctm/engine/rollup.py',6)]:
+    print('===',path,'===')
+    if path not in paths:
+        print('missing')
+        continue
+    lines=read(path).splitlines()
+    for i,line in enumerate(lines[:limit],1):
+        if re.search(r'(?i)://|password|secret|api_key|access_token|private key|\bdsn\b',line):
+            line='[redacted]'
+        print(f'{i:04d} {line}')
+    if len(lines)>limit: print('Remaining lines:',len(lines)-limit)
+print('END HA-07.1h | no container started | no DB connection | no project imports')
+'@
+    $code | python -I -B -
+    if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1h' }
+}

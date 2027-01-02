@@ -1,0 +1,60 @@
+# The operator exits if it cannot reach the Kubernetes API while it starts, for example
+# when a node returns and its network is not ready yet. This init container waits until
+# the API answers. The operator chart has no value for init containers, so apply it as a patch:
+#
+#   kubectl -n cnpg-system patch deployment cnpg-cloudnative-pg --patch-file deploy/cnpg-operator/wait-for-api.yaml
+#
+# It needs no permissions: the pod gets the CA certificate, but no token of the service account.
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: wait-for-api
+          image: docker.io/library/python:3.12-slim
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - -I
+            - -c
+            - |
+              import http.client, os, ssl, sys, time
+
+              host, port = os.environ["KUBERNETES_SERVICE_HOST"], int(os.environ["KUBERNETES_SERVICE_PORT"])
+              context = ssl.create_default_context(cafile="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+              context.verify_flags &= ~ssl.VERIFY_X509_STRICT        # own CAs often lack optional extensions
+              attempt = 0
+              while True:
+                  attempt += 1
+                  connection = http.client.HTTPSConnection(host, port, timeout=5, context=context)
+                  try:
+                      connection.request("GET", "/readyz")
+                      status = connection.getresponse().status
+                      if status in (200, 401, 403):      # 401 and 403: ready, but closed for anonymous requests
+                          print(f"Kubernetes API ready, attempt {attempt}", flush=True)
+                          break
+                      reason = f"status {status}"
+                  except ssl.SSLCertVerificationError as error:
+                      sys.exit(f"the certificate of the Kubernetes API is not valid: {error}")      # waiting does not help
+                  except (OSError, http.client.HTTPException) as error:
+                      reason = type(error).__name__
+                  finally:
+                      connection.close()
+                  print(f"waiting for the Kubernetes API, attempt {attempt}: {reason}", flush=True)
+                  time.sleep(2)
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          volumeMounts:
+            # On this path, so that Kubernetes does not add the token of the service account here.
+            - { name: kube-ca, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
+      volumes:
+        - name: kube-ca
+          configMap:
+            name: kube-root-ca.crt

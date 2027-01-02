@@ -1,0 +1,71 @@
+& {
+    Write-Host 'HA-03 | READ ONLY | no failover'
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','-n','ctm-db-lab')
+    $ids = @('f72b817d626b46fab933aed221886bd8','89e3161c41d24bc093b463c1e21806b0','235e5be57265430c8a6b16c283a9f9ea')
+    function Get-CtmLabObject([string]$kind,[string]$name) {
+        $raw = & kubectl @k get $kind $name -o json
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read $kind $name" }
+        return ($raw | ConvertFrom-Json)
+    }
+    function Read-CtmLabSql([string]$pod,[string]$sql) {
+        $rows = & kubectl @k exec $pod -c postgres -- psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0) { throw "SQL check failed on $pod" }
+        return $rows
+    }
+    function Get-CtmWriter {
+    $slices = kubectl @k get endpointslices.discovery.k8s.io -l kubernetes.io/service-name=ctm-pg-rw -o json
+    if ($LASTEXITCODE -ne 0) { throw 'EndpointSlice query failed' }
+    $rw = @(($slices | ConvertFrom-Json).items | ForEach-Object { $_.endpoints } | Where-Object { $_.conditions.ready -eq $true } | ForEach-Object { $_.targetRef.name } | Sort-Object -Unique)
+        return ($rw -join ',')
+    }
+    function Test-CtmRoles([string]$leader,[string]$peers) {
+    $cl = Get-CtmLabObject 'clusters.postgresql.cnpg.io' 'ctm-pg'
+    if ($cl.status.currentPrimary -ne $leader -or $cl.status.targetPrimary -ne $leader -or $cl.status.readyInstances -ne 3 -or $cl.spec.instances -ne 3) { throw 'Check cluster roles and readiness' }
+    $nodes = @()
+    foreach ($p in 'ctm-pg-1','ctm-pg-2','ctm-pg-3') {
+        $pod = Get-CtmLabObject pod $p
+        $ready = $pod.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }
+        $role = if ($p -eq $leader) { 'primary' } else { 'replica' }
+        Write-Host "$p $($pod.spec.nodeName) UID=$($pod.metadata.uid)"
+        if (!$ready -or $pod.metadata.deletionTimestamp -or $pod.metadata.labels.'cnpg.io/cluster' -ne 'ctm-pg' -or $pod.metadata.labels.'cnpg.io/instanceRole' -ne $role) { throw "Check pod $p" }
+        $nodes += $pod.spec.nodeName
+        $sqlRole = Read-CtmLabSql $p "SELECT CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END;"
+        if ($sqlRole -ne $role) { throw "Unexpected SQL role: $p" }
+        foreach ($id in $ids) {
+            $value = @(Read-CtmLabSql $p "SELECT marker FROM ha_probe_${id}.probe;")
+            if ($value.Count -ne 1 -or $value[0] -cne $id) { throw "Check marker $id on $p" }
+        }
+        Write-Host "$role markers=3/3"
+    }
+    if (@($nodes | Sort-Object -Unique).Count -ne 3) { throw 'Worker placement changed' }
+    $streams = @(Read-CtmLabSql $leader "SELECT application_name FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' ORDER BY application_name;")
+    if (($streams -join ',') -ne $peers) { throw 'Check quorum' }
+    Write-Host "Streaming quorum: $peers"
+    $writer = Get-CtmWriter
+    Write-Host "ctm-pg-rw -> $writer"
+    if ($writer -ne $leader) { throw 'Check write service' }
+    }
+    Test-CtmRoles 'ctm-pg-2' 'ctm-pg-1,ctm-pg-3'
+    $systemId = Read-CtmLabSql 'ctm-pg-2' 'SELECT system_identifier FROM pg_control_system();'
+    if ($systemId -ne '7719903963431231519') { throw 'Unexpected database system' }
+    $cl = Get-CtmLabObject 'clusters.postgresql.cnpg.io' 'ctm-pg'
+    $cl.spec | Select-Object failoverDelay,switchoverDelay,stopDelay,enablePDB,primaryUpdateStrategy | Format-List
+    $cl.spec.postgresql.synchronous | ConvertTo-Json -Depth 5
+    $cl.spec.backup | Select-Object -Property retentionPolicy
+    $lease = Get-CtmLabObject 'leases.coordination.k8s.io' 'ctm-pg'
+    $lease.spec | Select-Object holderIdentity,leaseDurationSeconds,renewTime | Format-List
+    & kubectl @k get pdb
+    if ($LASTEXITCODE -ne 0) { throw 'PDB query failed' }
+    & kubectl @k get failoverquorums.postgresql.cnpg.io
+    if ($LASTEXITCODE -ne 0) { throw 'Failover quorum query failed' }
+    & kubectl @k get backups.postgresql.cnpg.io
+    if ($LASTEXITCODE -ne 0) { throw 'Backup query failed' }
+    & kubectl --context docker-desktop -n cnpg-system get pods -o wide
+    if ($LASTEXITCODE -ne 0) { throw 'Operator query failed' }
+    $gaps = @(Read-CtmLabSql 'ctm-pg-2' "SELECT application_name, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) FROM pg_stat_replication ORDER BY 1;")
+    Write-Host 'Replica | replay gap bytes'
+    $gaps
+    if (($gaps -join ',') -ne 'ctm-pg-1|0,ctm-pg-3|0') { throw 'Review replay gaps' }
+    Write-Host 'HA-03 READ ONLY | 9/9 markers | review lease, policies and backup status | no changes'
+}

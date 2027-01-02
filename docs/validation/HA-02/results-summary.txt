@@ -1,0 +1,22 @@
+HA-02 | 2026-12-16 | PASS
+Evidence type: retrospective summary, not raw terminal output
+Source: CTM handbook v0.1.1, chapters 49-51, figure 46
+Application revision: not recorded
+Plugin: CloudNativePG 1.31.0, build 54fbfc4b2
+Initial primary and only ready write target: ctm-pg-1
+Preflight: 3 ready, 2 streaming quorum peers, both replay gaps 0 bytes
+Promotion target: ctm-pg-2
+New primary observed: 3.241 s
+New ready write endpoint observed: 3.464 s
+Three ready and two streaming quorum peers observed: 10.554 s
+Time origin: start of plugin invocation
+Recorded promotion: 16:11:35 CET
+Final primary and write target: ctm-pg-2
+Final standbys: ctm-pg-1 and ctm-pg-3
+Final WAL position on all three instances: 0/C00C9D0
+Replay lag reported for ctm-pg-1: 4.078 ms
+Replay lag reported for ctm-pg-3: 3.044 ms
+Pod UIDs unchanged: 3/3
+Marker checks before and after: 9/9 at each check
+Final status: Cluster in healthy state
+Continuous client workload: none

@@ -1,0 +1,1564 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+import ast, subprocess, re
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*a):
+    return subprocess.check_output(['git',*a]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('HEAD changed')
+paths=git('ls-tree','-r','--name-only',rev,'db/migrations').splitlines()
+paths=[p for p in paths if p.endswith('.sql')]
+if paths!=['db/migrations/0001_schema_v1_3.sql','db/migrations/0002_application.sql']:
+    raise SystemExit('Review migrations: '+str(paths))
+print('HA-07.1z52 | '+rev,flush=True)
+migration=r"""-- CTM 0003 preview. Apply in a transaction with the CTM schema first.
+CREATE FUNCTION ctm_check_line_parents() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $guard$
+DECLARE src text; dst text; parent record; seen int:=0;
+BEGIN
+ IF TG_OP <> 'INSERT' THEN src:=OLD.invoice_id; END IF;
+ IF TG_OP <> 'DELETE' THEN dst:=NEW.invoice_id; END IF;
+ FOR parent IN SELECT invoice_id,status FROM invoice
+    WHERE invoice_id IN (src,dst) ORDER BY invoice_id FOR UPDATE LOOP
+   seen:=seen+1;
+   IF parent.status='final' THEN
+     RAISE EXCEPTION 'invoice % is final and its lines cannot be changed',parent.invoice_id;
+   END IF;
+   IF parent.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION 'unexpected status'; END IF;
+ END LOOP;
+ IF seen <> (CASE WHEN src IS NOT NULL AND dst IS NOT NULL AND src<>dst THEN 2 ELSE 1 END)
+ THEN RAISE EXCEPTION 'missing or invisible invoice'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER invoice_line_guard ON invoice_line;
+CREATE TRIGGER invoice_line_guard BEFORE INSERT OR UPDATE OR DELETE ON invoice_line
+FOR EACH ROW EXECUTE FUNCTION ctm_check_line_parents();
+CREATE FUNCTION ctm_check_final_sum() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path FROM CURRENT AS $sum$
+DECLARE actual numeric; n bigint; priced bigint;
+BEGIN
+ SELECT sum(amount),count(*),count(amount) INTO actual,n,priced
+ FROM invoice_line WHERE invoice_id=NEW.invoice_id;
+ IF n=0 OR priced<>n OR NEW.total IS NULL THEN
+   RAISE EXCEPTION USING ERRCODE='Z7102', MESSAGE='incomplete invoice';
+ END IF;
+ IF NEW.total IS DISTINCT FROM actual THEN
+   RAISE EXCEPTION USING ERRCODE='Z7101', MESSAGE='invoice total mismatch';
+ END IF;
+ RETURN NEW;
+END $sum$;
+CREATE TRIGGER ctm_check_final_sum BEFORE UPDATE ON invoice
+FOR EACH ROW WHEN (NEW.status='final' AND OLD.status IS DISTINCT FROM 'final')
+EXECUTE FUNCTION ctm_check_final_sum();
+CREATE FUNCTION ctm_check_entry() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $entry$
+BEGIN
+ IF TG_OP='INSERT' THEN
+   IF NEW.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION USING ERRCODE='Z7103',MESSAGE='draft required'; END IF;
+ ELSIF NEW.status='final' AND OLD.status IS DISTINCT FROM 'final' THEN
+   IF OLD.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION USING ERRCODE='Z7103',MESSAGE='draft required'; END IF;
+   IF NEW.finalized_at IS NULL THEN RAISE EXCEPTION USING ERRCODE='Z7104',MESSAGE='timestamp required'; END IF;
+   IF NEW.total='NaN'::numeric OR EXISTS (SELECT FROM invoice_line WHERE invoice_id=NEW.invoice_id AND amount='NaN'::numeric)
+   THEN RAISE EXCEPTION USING ERRCODE='Z7105',MESSAGE='invalid amount'; END IF;
+ END IF;
+ RETURN NEW;
+END $entry$;
+CREATE TRIGGER ctm_check_entry BEFORE INSERT OR UPDATE ON invoice FOR EACH ROW EXECUTE FUNCTION ctm_check_entry();
+"""
+import json, hashlib, uuid, time
+digest='5637d17cb0cbf5854ff92303105e69c514dbe9ec76cd31a69f1444ef9ab067a1'
+if hashlib.sha256(migration.encode()).hexdigest()!=digest: raise SystemExit('Preview hash mismatch')
+pyfiles=[p for p in git('ls-tree','-r','--name-only',rev,'src/ctm').splitlines() if p.endswith('.py')]
+files={p:git('cat-file','blob',rev+':'+p) for p in paths+pyfiles}
+docker=['docker','--context','desktop-linux']
+pg='sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6'
+app='sha256:40a4694a9186dd68a6f212f2d6cb4aa16d83f59a9d9fe964f63b3d9c6b2b7e6f'
+def call(*args,timeout=30):
+    return subprocess.check_output(docker+list(args),timeout=timeout,text=True).strip()
+for image in [pg,app]:
+    if call('image','inspect',image,'--format','{{.Id}}')!=image: raise SystemExit('Check image')
+name='ctm-runner-'+uuid.uuid4().hex
+program="""
+import sys,os,json,hashlib
+from pathlib import Path
+files,migration,digest=json.load(sys.stdin)
+root=Path('/tmp/ctm-check')
+for key,data in files.items():
+    p=root/key
+    p.parent.mkdir(parents=True,exist_ok=True)
+    p.write_text(data,encoding='utf-8')
+sys.path.insert(0,str(root/'src'))
+os.environ['CTM_DATABASE_URL']='postgresql://labuser@127.0.0.1:5432/postgres?connect_timeout=5&options=-csearch_path%3Dctm_check'
+from ctm import migrate as m
+def check(ok,label):
+    if not ok: raise RuntimeError(label)
+folder=root/'db/migrations'
+check(m.migrations_dir()==folder and Path(m.__file__)==root/'src/ctm/migrate.py','wrong source')
+def snapshot():
+    with m.connect_raw() as c:
+        return c.execute('SELECT version,name,checksum,applied_at FROM schema_migrations ORDER BY version').fetchall()
+with m.connect_raw() as c:
+    row=c.execute('SELECT current_user AS usr,current_schema() AS ns,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user').fetchone()
+    print(row)
+    check(row==dict(usr='labuser',ns='ctm_check',rolsuper=False,rolbypassrls=False),'role')
+check(m.migrate()==2,'initial version')
+old=snapshot()
+check([r['version'] for r in old]==[1,2],'history')
+print('Original runner | version 2')
+(folder/'0003_invoice_integrity.sql').write_text(migration,encoding='utf-8')
+check(m.migrate()==3,'upgrade')
+after=snapshot()
+check(len(after)==3 and after[:2]==old and after[2]['checksum']==digest and after[2]['name']=='invoice_integrity','history changed')
+for version,title,path in m.available():
+    check(hashlib.sha256(path.read_text(encoding='utf-8').encode()).hexdigest()==after[version-1]['checksum'],'checksum')
+print('Version 3 | prior history unchanged | SHA256',digest)
+check(m.migrate()==3 and snapshot()==after,'unexpected rerun')
+with m.connect_raw() as c:
+    names=[r['tgname'] for r in c.execute("SELECT tgname FROM pg_trigger WHERE tgrelid IN ('invoice'::regclass,'invoice_line'::regclass) AND tgenabled='O'")]
+    check({'invoice_guard','invoice_line_guard','ctm_check_entry','ctm_check_final_sum'}<=set(names),'trigger verification')
+from ctm.engine import billing,rollup
+import datetime as dt
+from decimal import Decimal
+import psycopg
+for mod in (billing,rollup):
+    check(Path(mod.__file__).parent==root/'src/ctm/engine','module path')
+with m.connect_raw() as db:
+    db.execute("SET ctm.role='system'")
+    db.execute("SET ctm.actor='labtest'")
+    with db.cursor() as c:
+        c.execute("INSERT INTO tenant(tenant_id,name) VALUES ('t','Lab')")
+        c.execute("INSERT INTO app(app_id,tenant_id,name) VALUES ('a','t','Test')")
+        c.execute("INSERT INTO deployment(deployment_id,model_name,valid_from) VALUES ('d','Lab','2026-01-01')")
+        c.execute("INSERT INTO token_weight(deployment_id,valid_from) VALUES ('d','2026-01-01')")
+        c.execute("INSERT INTO rate_card(rate_card_id,deployment_id,token_class,price_per_million,valid_from) VALUES ('standard','d','input',1000,'2026-01-01')")
+        c.execute("INSERT INTO parameter(key,valid_from,value) VALUES ('emission.kg_co2_per_kwh','2026-01-01',0.4)")
+        c.execute("INSERT INTO app(app_id,tenant_id,name) VALUES ('b','t','Other')")
+        c.execute('''CREATE FUNCTION ctm_lab_source_review() RETURNS trigger
+          LANGUAGE plpgsql SET search_path FROM CURRENT AS $guard$
+          DECLARE lo timestamptz := NEW.period_start::timestamp AT TIME ZONE 'UTC';
+                  hi timestamptz := NEW.period_end::timestamp AT TIME ZONE 'UTC';
+          BEGIN
+            IF EXISTS (
+                SELECT 1 FROM usage_interval g JOIN usage_interval r
+                ON g.tenant_id=r.tenant_id AND g.app_id=r.app_id
+                AND g.deployment_id=r.deployment_id
+                AND g.ts_start < r.ts_end AND r.ts_start < g.ts_end
+                WHERE g.tenant_id=NEW.tenant_id AND g.source='gateway'
+                AND r.source='request_rollup'
+                AND g.ts_start < hi AND g.ts_end > lo
+                AND r.ts_start < hi AND r.ts_end > lo
+            ) THEN
+              RAISE EXCEPTION USING ERRCODE='Z7201', MESSAGE='usage source review required';
+            END IF;
+            IF EXISTS (
+              WITH actual AS (
+                SELECT u.deployment_id,x.token_class,sum(x.qty) AS qty
+                FROM usage_interval u CROSS JOIN LATERAL (VALUES
+                  ('input',u.input_tokens),('output',u.output_tokens),
+                  ('cache_read',u.cache_read_tokens),('cache_write',u.cache_write_tokens),
+                  ('reasoning',u.reasoning_tokens)) AS x(token_class,qty)
+                WHERE u.tenant_id=NEW.tenant_id AND u.ts_start>=lo AND u.ts_start<hi
+                GROUP BY 1,2 HAVING sum(x.qty)<>0
+              ), billed AS (
+                SELECT deployment_id,token_class,sum(quantity) AS qty,count(*) AS n
+                FROM invoice_line WHERE invoice_id=NEW.invoice_id AND line_type='usage'
+                GROUP BY 1,2
+              )
+              SELECT 1 FROM actual a FULL JOIN billed b USING(deployment_id,token_class)
+              WHERE a.qty IS DISTINCT FROM b.qty OR b.n IS DISTINCT FROM 1 OR a.qty IS NULL
+            ) THEN
+              RAISE EXCEPTION USING ERRCODE='Z7202', MESSAGE='usage quantities changed';
+            END IF;
+            RETURN NEW;
+          END $guard$''')
+        c.execute('''CREATE TRIGGER ctm_lab_source_review BEFORE UPDATE ON invoice
+          FOR EACH ROW WHEN (NEW.status='final' AND OLD.status IS DISTINCT FROM 'final')
+          EXECUTE FUNCTION ctm_lab_source_review()''')
+        def price_guard():
+            c.execute('''CREATE FUNCTION ctm_lab_price_review() RETURNS trigger
+            LANGUAGE plpgsql SET search_path FROM CURRENT AS $price$
+            DECLARE card text;
+            BEGIN
+              SELECT rate_card_id INTO card FROM tenant_contract
+              WHERE tenant_id=NEW.tenant_id AND valid_from<=NEW.period_start
+              ORDER BY valid_from DESC LIMIT 1;
+              IF EXISTS (
+                SELECT 1 FROM invoice_line l LEFT JOIN LATERAL (
+                  SELECT price_per_million FROM rate_card
+                  WHERE rate_card_id=coalesce(card,'standard')
+                    AND deployment_id=l.deployment_id AND token_class=l.token_class
+                    AND valid_from<=NEW.period_start
+                  ORDER BY valid_from DESC LIMIT 1
+                ) p ON true
+                WHERE l.invoice_id=NEW.invoice_id AND l.line_type='usage'
+                  AND (p.price_per_million IS NULL OR
+                       p.price_per_million IS DISTINCT FROM l.unit_price_per_million)
+              ) THEN
+                RAISE EXCEPTION USING ERRCODE='Z7203', MESSAGE='review effective unit price';
+              END IF;
+              RETURN NEW;
+            END $price$''')
+            c.execute('''CREATE TRIGGER ctm_lab_z_price BEFORE UPDATE ON invoice
+              FOR EACH ROW WHEN (NEW.status='final' AND OLD.status IS DISTINCT FROM 'final')
+              EXECUTE FUNCTION ctm_lab_price_review()''')
+        t=dt.datetime(2026,12,1,tzinfo=dt.timezone.utc)
+        args=('t',t.date(),dt.date(2026,12,4))
+        c.execute("INSERT INTO usage_interval(ts_start,ts_end,tenant_id,app_id,deployment_id,input_tokens,requests,source) VALUES (%s,%s,'t','a','d',100,2,'gateway')",(t,t+dt.timedelta(hours=1)))
+        price_guard()
+        c.execute("INSERT INTO parameter(key,valid_from,value) VALUES ('billing.days_per_month','2026-01-01',30)")
+        c.execute("INSERT INTO tenant_contract(tenant_id,valid_from,tariff,reserved_gpus,capacity_fee_per_gpu_month,base_energy_price_per_kwh) VALUES ('t','2026-01-01','three_part',2,300,0.10)")
+        c.execute("INSERT INTO site(site_id,name) VALUES ('s','Lab')")
+        c.execute("INSERT INTO rack(rack_id,site_id) VALUES ('r','s')")
+        c.execute("INSERT INTO deployment_energy(deployment_id,rack_id,ts_start,facility_kwh,useful_eot) VALUES ('d','r',%s,100,20)",(t,))
+        c.execute("INSERT INTO power_price(site_id,ts_start,ts_end,energy_per_kwh,grid_per_kwh,tax_per_kwh) VALUES ('s',%s,%s,0.15,0.03,0.02)",(t,t+dt.timedelta(hours=1)))
+        c.execute('''ALTER TABLE invoice ADD COLUMN lab_basis jsonb''')
+        c.execute('''CREATE FUNCTION lab_basis_for(who text, first_day date, last_day date)
+        RETURNS jsonb LANGUAGE sql STABLE SET search_path FROM CURRENT AS $basis$
+        WITH bounds AS (
+          SELECT first_day::timestamp AT TIME ZONE 'UTC' AS lo,last_day::timestamp AT TIME ZONE 'UTC' AS hi
+        ), used AS (
+          SELECT DISTINCT deployment_id,date_trunc('hour',ts_start) AS h
+          FROM usage_interval,bounds WHERE tenant_id=who AND ts_start>=lo AND ts_start<hi
+        )
+        SELECT jsonb_build_object(
+          'contract',(SELECT jsonb_build_array(tariff,reserved_gpus,capacity_fee_per_gpu_month,base_energy_price_per_kwh,rate_card_id)
+            FROM tenant_contract WHERE tenant_id=who AND valid_from<=first_day ORDER BY valid_from DESC LIMIT 1),
+          'days',(SELECT value FROM parameter,bounds WHERE key='billing.days_per_month' AND scope='global' AND valid_from<=lo ORDER BY valid_from DESC LIMIT 1),
+          'energy',(SELECT jsonb_agg(jsonb_build_array(u.deployment_id,extract(epoch from u.h),d.rack_id,r.site_id,d.facility_kwh,d.useful_eot,
+                 p.energy_per_kwh,p.grid_per_kwh,p.tax_per_kwh) ORDER BY u.deployment_id,u.h,d.rack_id)
+           FROM used u LEFT JOIN deployment_energy d ON d.deployment_id=u.deployment_id AND d.ts_start=u.h
+           LEFT JOIN rack r ON r.rack_id=d.rack_id LEFT JOIN power_price p ON p.site_id=r.site_id AND p.ts_start=u.h)
+        ) $basis$''')
+        c.execute('''CREATE FUNCTION lab_basis_check() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $b$
+        BEGIN
+          IF TG_OP='INSERT' THEN
+            NEW.lab_basis:=lab_basis_for(NEW.tenant_id,NEW.period_start,NEW.period_end);
+          ELSIF NEW.lab_basis IS DISTINCT FROM OLD.lab_basis THEN
+            RAISE EXCEPTION 'basis edit';
+          ELSIF NEW.status='final' AND OLD.status='draft' AND
+            (OLD.lab_basis IS NULL OR OLD.lab_basis IS DISTINCT FROM lab_basis_for(NEW.tenant_id,NEW.period_start,NEW.period_end)) THEN
+            RAISE EXCEPTION USING ERRCODE='Z7204',MESSAGE='contract or energy basis changed';
+          END IF;
+          RETURN NEW;
+        END $b$''')
+        c.execute('''CREATE TRIGGER zz_lab_basis BEFORE INSERT OR UPDATE ON invoice FOR EACH ROW EXECUTE FUNCTION lab_basis_check()''')
+        def read_state(key):
+            c.execute("SELECT status,total,finalized_at IS NULL AS pending FROM invoice WHERE invoice_id=%s",(key,))
+            row=c.fetchone()
+            check(row['pending']==(row['status']=='draft'),'timestamp')
+            return row['status'],row['total']
+        with m.connect_raw() as writer:
+            for con in (db,writer):
+                con.execute("SET default_transaction_isolation='read committed'")
+                con.execute("SET lock_timeout='3s'")
+                con.execute("SET statement_timeout='10s'")
+                con.execute("SET ctm.role='system'")
+                con.execute("SET ctm.actor='labtest'")
+            print('sessions',db.info.backend_pid,writer.info.backend_pid)
+            check(db.info.backend_pid!=writer.info.backend_pid,'sessions')
+            c.execute("SELECT relname FROM pg_trigger JOIN pg_class ON tgrelid=pg_class.oid WHERE tgfoid='ctm_audit_trigger()'::regprocedure AND tgenabled='O' AND relnamespace='ctm_check'::regnamespace ORDER BY relname")
+            print('audit tables',[r['relname'] for r in c.fetchall()])
+            c.execute('''CREATE FUNCTION lab_day_lock() RETURNS trigger LANGUAGE plpgsql AS $fn$
+            DECLARE a date; b date; x date; y date; k date;
+            BEGIN
+              IF TG_OP <> 'INSERT' THEN
+                a := (OLD.ts_start AT TIME ZONE 'UTC')::date;
+                b := a;
+                IF TG_TABLE_NAME='usage_interval' THEN
+                  b := ((OLD.ts_end - interval '1 microsecond') AT TIME ZONE 'UTC')::date;
+                END IF;
+              END IF;
+              IF TG_OP <> 'DELETE' THEN
+                x := (NEW.ts_start AT TIME ZONE 'UTC')::date;
+                y := x;
+                IF TG_TABLE_NAME='usage_interval' THEN
+                  y := ((NEW.ts_end - interval '1 microsecond') AT TIME ZONE 'UTC')::date;
+                END IF;
+              END IF;
+              FOR k IN SELECT a+i FROM generate_series(0,b-a) g(i)
+                       UNION SELECT x+i FROM generate_series(0,y-x) g(i) ORDER BY 1
+              LOOP
+                PERFORM pg_advisory_xact_lock_shared(7207,k-date '2000-01-01');
+              END LOOP;
+              IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+              RETURN NEW;
+            END $fn$''')
+            for rel in ('usage_interval','deployment_energy'):
+                c.execute('CREATE TRIGGER lab_day BEFORE INSERT OR UPDATE OR DELETE ON '+rel+' FOR EACH ROW EXECUTE FUNCTION lab_day_lock()')
+            c.execute("INSERT INTO tenant(tenant_id,name) VALUES ('t2','Second')")
+            c.execute("INSERT INTO app(app_id,tenant_id,name) VALUES ('a2','t2','Second app')")
+            c.execute("INSERT INTO usage_interval(ts_start,ts_end,tenant_id,app_id,deployment_id,input_tokens,requests,source) VALUES (%s,%s,'t2','a2','d',100,2,'gateway')",(t,t+dt.timedelta(hours=1)))
+            with db.transaction():
+                key=billing.generate(c,*args)['invoice_id']
+            draft=read_state(key)
+            check(draft[0]=='draft' and draft[1]>0,'draft amount')
+            print('period',args,'draft',draft)
+            check(read_state(key)==draft,'initial')
+            c.execute('''CREATE FUNCTION lab_usage_scope() RETURNS trigger LANGUAGE plpgsql AS $fn$
+            DECLARE a date; b date; x date; y date; u text; v text; k int;
+            BEGIN
+              IF TG_OP <> 'INSERT' THEN
+                u:=OLD.tenant_id;
+                a:=(OLD.ts_start AT TIME ZONE 'UTC')::date;
+                b:=((OLD.ts_end-interval '1 microsecond') AT TIME ZONE 'UTC')::date;
+              END IF;
+              IF TG_OP <> 'DELETE' THEN
+                v:=NEW.tenant_id;
+                x:=(NEW.ts_start AT TIME ZONE 'UTC')::date;
+                y:=((NEW.ts_end-interval '1 microsecond') AT TIME ZONE 'UTC')::date;
+              END IF;
+              FOR k IN SELECT hashtext(u||':'||((a+i)-date '2000-01-01')::text) FROM generate_series(0,b-a) g(i)
+                       UNION SELECT hashtext(v||':'||((x+i)-date '2000-01-01')::text) FROM generate_series(0,y-x) g(i) ORDER BY 1
+              LOOP
+                PERFORM pg_advisory_xact_lock_shared(7208,k);
+              END LOOP;
+              IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+              RETURN NEW;
+            END $fn$''')
+            c.execute('DROP TRIGGER lab_day ON usage_interval')
+            c.execute('CREATE TRIGGER lab_scope BEFORE INSERT OR UPDATE OR DELETE ON usage_interval FOR EACH ROW EXECUTE FUNCTION lab_usage_scope()')
+            days=[(args[1]-dt.date(2000,1,1)).days+i for i in range((args[2]-args[1]).days)]
+            check(len(days)==3,'period')
+            from concurrent.futures import ThreadPoolExecutor
+            import time
+            c.execute('CREATE TABLE lab_transitions(pid int, inv text)')
+            c.execute('''CREATE FUNCTION lab_transition() RETURNS trigger LANGUAGE plpgsql AS $f$
+              BEGIN
+                INSERT INTO lab_transitions VALUES(pg_backend_pid(),NEW.invoice_id);
+                RETURN NEW;
+              END $f$''')
+            c.execute('''CREATE TRIGGER lab_count AFTER UPDATE ON invoice FOR EACH ROW
+                WHEN (OLD.status='draft' AND NEW.status='final') EXECUTE FUNCTION lab_transition()''')
+            keys=sorted({c.execute('SELECT hashtext(%s::text) AS k',(args[0]+':'+str(day),)).fetchone()['k'] for day in days})
+            check(len(keys)==3,'key collision')
+            first,second=db.info.backend_pid,writer.info.backend_pid
+            class Busy(Exception): pass
+            def trial(probe=None):
+                try:
+                    with db.transaction(force_rollback=True):
+                        c.execute("SET LOCAL lock_timeout='2s'")
+                        if mode=='audit_wait':
+                            c.execute("SET LOCAL lock_timeout='10ms'")
+                            try:
+                                c.execute('SELECT pg_advisory_xact_lock(424242)')
+                                c.fetchone()
+                            except psycopg.errors.LockNotAvailable as exc:
+                                raise Busy('424242') from exc
+                            c.execute("SET LOCAL lock_timeout='2s'")
+                        elif mode=='audit_try':
+                            c.execute('SELECT pg_try_advisory_xact_lock(424242) AS ok')
+                            if not c.fetchone()['ok']: raise Busy('424242')
+                        for ns,values in ((7208,keys),(7207,days)):
+                            for val in values:
+                                c.execute('SELECT pg_try_advisory_xact_lock(%s::integer,%s::integer) AS ok',(ns,val))
+                                if not c.fetchone()['ok']: raise Busy(str(ns))
+                        if mode=='days_first':
+                            c.execute('SELECT pg_try_advisory_xact_lock(424242) AS ok')
+                            if not c.fetchone()['ok']: raise Busy('424242')
+                        billing.finalize(c,key)
+                        if probe is not None: probe()
+                        check(read_state(key)==('final',draft[1]),'trial amount')
+                        c.execute('SELECT pid FROM lab_transitions')
+                        check([r['pid'] for r in c.fetchall()]==[first],'trial transition')
+                    return 'final_trial'
+                except Busy as exc: return 'busy_'+str(exc)
+                except psycopg.Error as exc:
+                    if exc.sqlstate not in ('Z7202','Z7204'):raise
+                    return exc.sqlstate
+            def clean():
+                c.execute("SELECT count(*) AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'")
+                check(c.fetchone()['n']==0,'partial locks remain')
+                c.execute('SELECT count(*) AS n FROM lab_transitions')
+                check(c.fetchone()['n']==0 and read_state(key)==draft,'stored change')
+            mode='audit_wait'
+            check(db.autocommit and writer.autocommit,'sessions')
+            c.execute('''CREATE FUNCTION lab_guard() RETURNS trigger LANGUAGE plpgsql AS $f$
+              DECLARE k int;
+              BEGIN
+                IF NEW.tenant_id IS NULL OR NEW.period_start IS NULL OR NEW.period_end IS NULL OR NEW.period_end<=NEW.period_start
+                   OR (NEW.tenant_id,NEW.period_start,NEW.period_end) IS DISTINCT FROM (OLD.tenant_id,OLD.period_start,OLD.period_end)
+                THEN RAISE EXCEPTION 'invalid scope'; END IF;
+                IF NOT pg_try_advisory_xact_lock(424242) THEN
+                  RAISE EXCEPTION USING ERRCODE='Z7205',MESSAGE='audit busy';
+                END IF;
+                FOR k IN SELECT DISTINCT hashtext(NEW.tenant_id||':'||i::text)
+                  FROM generate_series(NEW.period_start::date-date '2000-01-01',NEW.period_end::date-date '2000-01-01'-1) g(i) ORDER BY 1
+                LOOP
+                  IF NOT pg_try_advisory_xact_lock(7208,k) THEN
+                    RAISE EXCEPTION USING ERRCODE='Z7206',MESSAGE='usage busy';
+                  END IF;
+                END LOOP;
+                FOR k IN SELECT i FROM generate_series(NEW.period_start::date-date '2000-01-01',NEW.period_end::date-date '2000-01-01'-1) g(i) ORDER BY 1
+                LOOP
+                  IF NOT pg_try_advisory_xact_lock(7207,k) THEN
+                    RAISE EXCEPTION USING ERRCODE='Z7207',MESSAGE='energy busy';
+                  END IF;
+                END LOOP;
+                RETURN NEW;
+              END $f$''')
+            c.execute('''CREATE TRIGGER aaa_lab_guard BEFORE UPDATE ON invoice FOR EACH ROW
+                WHEN (OLD.status='draft' AND NEW.status='final') EXECUTE FUNCTION lab_guard()''')
+            def direct():
+                c.execute("SET LOCAL lock_timeout='1s'")
+                c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(key,))
+                check(c.rowcount==1 and read_state(key)==('final',draft[1]),'direct trial')
+            def sql_trial():
+                try:
+                    with db.transaction(force_rollback=True):
+                        direct()
+                    return 'allowed'
+                except psycopg.Error as exc:
+                    if exc.sqlstate not in ('Z7202','Z7204','Z7205','Z7206','Z7207','55P03'): raise
+                    return exc.sqlstate
+            check(sql_trial()=='allowed' and trial()=='final_trial','fresh controls')
+            clean()
+            with writer.transaction(force_rollback=True):
+                writer.execute('SELECT pg_advisory_xact_lock(424242)')
+                check(sql_trial()=='Z7205','audit conflict')
+                print('direct audit busy Z7205')
+                clean()
+            gaps=[]
+            for table,column,ns,expected in [('usage_interval','input_tokens',7208,'Z7202'),('deployment_energy','facility_kwh',7207,'Z7204')]:
+                def update(value):
+                    check(writer.execute('UPDATE '+table+' SET '+column+'=%s WHERE ts_start=%s'+(" AND tenant_id='t'" if ns==7208 else ''),(value,t)).rowcount==1,'source')
+                def check_writer():
+                    try:
+                        with writer.transaction(force_rollback=True):
+                            writer.execute("SET LOCAL lock_timeout='700ms'")
+                            update(150)
+                    except psycopg.Error as exc:
+                        if exc.sqlstate!='55P03':raise
+                        print(table,'protected finalization | writer blocked',exc.sqlstate)
+                    else:raise RuntimeError('writer bypassed protected trial')
+                check(trial(check_writer)=='final_trial','protected control')
+                clean()
+                with writer.transaction(force_rollback=True):
+                    update(150)
+                    result=sql_trial()
+                    print(table,'direct pending',result)
+                    check(result==('Z7206' if ns==7208 else 'Z7207'),'direct busy')
+                    clean()
+                    guarded=trial()
+                    print(table,'pending writer | audit_wait',guarded)
+                    check(guarded=='busy_'+str(ns),'guard missed pending write')
+                    clean()
+                with db.transaction(force_rollback=True):
+                    direct()
+                    c.execute("SELECT count(*) AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND classid IN (7207,7208) AND granted")
+                    held=c.fetchone()['n']
+                    check(held==6,'day locks')
+                    try:
+                        with writer.transaction():
+                            writer.execute("SET LOCAL lock_timeout='700ms'")
+                            update(150)
+                    except psycopg.Error as exc:
+                        if exc.sqlstate!='55P03':raise
+                        print(table,'direct SQL | day locks',held,'writer blocked',exc.sqlstate)
+                    else:
+                        check(read_state(key)==('final',draft[1]),'trial changed')
+                        print(table,'direct SQL | day locks',held,'writer committed before trial rollback')
+                        gaps.append(table)
+                clean()
+                if table not in gaps:
+                    with writer.transaction():update(150)
+                stale=sql_trial()
+                print(table,'committed before check | direct SQL',stale)
+                check(stale==expected and trial()==expected,'stale controls')
+                clean()
+                with writer.transaction():update(100)
+                check(trial()=='final_trial','reset')
+                clean()
+            print('Direct SQL concurrent gaps',gaps)
+            check(not gaps,'direct bypass')
+            def observe():
+                return writer.execute('SELECT status,total,finalized_at FROM invoice WHERE invoice_id=%s',(key,)).fetchone()
+            sources=[('usage_interval','input_tokens',7208),('deployment_energy','facility_kwh',7207)]
+            c.execute('CREATE TABLE lab_trace_snapshot(inv text PRIMARY KEY, payload text NOT NULL, digest text NOT NULL)')
+            def freeze():
+                trace=billing.trace(c,key)
+                check(isinstance(trace,dict) and trace,'empty trace')
+                payload=json.dumps(trace,default=str,sort_keys=True,separators=(',',':'),allow_nan=False)
+                digest=hashlib.sha256(payload.encode()).hexdigest()
+                c.execute('INSERT INTO lab_trace_snapshot VALUES (%s,%s,%s)',(key,payload,digest))
+                return digest
+            def archived(expected):
+                row=writer.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(key,)).fetchone()
+                if expected is None:
+                    check(row is None,'unexpected snapshot')
+                    return
+                check(row and row['digest']==expected==hashlib.sha256(row['payload'].encode()).hexdigest(),'snapshot digest')
+                return json.loads(row['payload'])
+            c.execute('''CREATE FUNCTION lab_require_snapshot() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $f$
+              BEGIN
+                IF NOT EXISTS (SELECT 1 FROM lab_trace_snapshot WHERE inv=NEW.invoice_id::text) THEN
+                  RAISE EXCEPTION USING ERRCODE='Z7302',MESSAGE='snapshot required';
+                END IF;
+                RETURN NULL;
+              END $f$''')
+            c.execute('''CREATE CONSTRAINT TRIGGER lab_snapshot_required AFTER UPDATE ON invoice
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+              WHEN (OLD.status='draft' AND NEW.status='final')
+              EXECUTE FUNCTION lab_require_snapshot()''')
+            for label,finish in [('SQL',direct),('CTM',lambda:billing.finalize(c,key))]:
+                for variant in ('missing','wrong_key'):
+                    reached=False
+                    try:
+                        with db.transaction():
+                            finish()
+                            if variant=='wrong_key':
+                                freeze()
+                                c.execute("UPDATE lab_trace_snapshot SET inv=inv||'-other' WHERE inv=%s",(key,))
+                                check(c.rowcount==1,'wrong key fixture')
+                            check(read_state(key)==('final',draft[1]),'trial not final')
+                            check(observe()['status']=='draft','early visibility')
+                            reached=True
+                    except psycopg.Error as exc:
+                        if not reached or exc.sqlstate!='Z7302': raise
+                    else:raise RuntimeError('missing snapshot accepted')
+                    clean()
+                    archived(None)
+                    check(writer.execute('SELECT count(*) AS n FROM lab_trace_snapshot').fetchone()['n']==0,'orphan')
+                    print(label,variant,'commit Z7302 | draft | no snapshot')
+                with db.transaction(force_rollback=True):
+                    finish()
+                    freeze()
+                    c.execute('SET CONSTRAINTS lab_snapshot_required IMMEDIATE')
+                    check(read_state(key)==('final',draft[1]),'positive')
+                clean()
+                archived(None)
+                print(label,'matching snapshot | immediate check OK | rollback')
+            with db.transaction(force_rollback=True):
+                direct()
+                freeze()
+                archived(None)
+            clean()
+            archived(None)
+            accepted=[]
+            for route,finish in [('SQL',direct),('CTM',lambda:billing.finalize(c,key))]:
+                for variant in ('valid','bad_digest','invalid_json','empty_object','tokens','energy'):
+                    with db.transaction(force_rollback=True):
+                        finish()
+                        live=json.loads(json.dumps(billing.trace(c,key),default=str))
+                        candidate=json.loads(json.dumps(live))
+                        if variant in ('tokens','energy'):
+                            section,col=('usage_rows','input_tokens') if variant=='tokens' else ('energy_hours','facility_kwh')
+                            check(Decimal(str(live[section][0][col]))==100,'source value')
+                            candidate[section][0][col]=999
+                        if variant=='empty_object':candidate={}
+                        body=json.dumps(candidate,sort_keys=True,separators=(',',':'),allow_nan=False)
+                        if variant=='invalid_json':body='{'
+                        actual=hashlib.sha256(body.encode()).hexdigest()
+                        supplied='0'*64 if variant=='bad_digest' else actual
+                        check((supplied==actual)==(variant!='bad_digest'),'digest fixture')
+                        c.execute('INSERT INTO lab_trace_snapshot VALUES (%s,%s,%s)',(key,body,supplied))
+                        c.execute('SET CONSTRAINTS lab_snapshot_required IMMEDIATE')
+                        check(read_state(key)==('final',draft[1]),'trial status')
+                        archived(None)
+                        if variant!='valid':accepted.append((route,variant))
+                        print(route,variant,'constraint allowed | digest matches',supplied==actual)
+                    clean()
+                    archived(None)
+            check(len(accepted)==10,'review content trials')
+            print('Content trials | invalid accepted at immediate check',len(accepted),'| all rolled back')
+            c.execute('''CREATE OR REPLACE FUNCTION lab_require_snapshot() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $f$
+              DECLARE body text; sig text; doc jsonb; tok numeric; kwh numeric;
+                lo timestamptz:=NEW.period_start::timestamp AT TIME ZONE 'UTC';
+                hi timestamptz:=NEW.period_end::timestamp AT TIME ZONE 'UTC';
+              BEGIN
+                SELECT payload,digest INTO body,sig FROM lab_trace_snapshot WHERE inv=NEW.invoice_id::text;
+                IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='Z7302',MESSAGE='snapshot required'; END IF;
+                IF sig IS DISTINCT FROM encode(sha256(convert_to(body,'UTF8')),'hex') THEN
+                  RAISE EXCEPTION USING ERRCODE='Z7303',MESSAGE='digest mismatch'; END IF;
+                BEGIN
+                  doc:=body::jsonb;
+                EXCEPTION WHEN invalid_text_representation THEN
+                  RAISE EXCEPTION USING ERRCODE='Z7304',MESSAGE='invalid json';
+                END;
+                IF jsonb_typeof(doc->'usage_rows') IS DISTINCT FROM 'array'
+                  OR jsonb_typeof(doc->'energy_hours') IS DISTINCT FROM 'array' THEN
+                  RAISE EXCEPTION USING ERRCODE='Z7305',MESSAGE='arrays required'; END IF;
+                IF EXISTS (
+                  WITH expected AS (SELECT r.api_key_id::text,r.app_id::text,r.cache_read_tokens::numeric,r.cache_write_tokens::numeric,r.deployment_id::text,r.failed_requests::numeric,r.input_tokens::numeric,r.output_tokens::numeric,r.reasoning_tokens::numeric,r.requests::numeric,r.source::text,r.ts_end::timestamptz,r.ts_start::timestamptz,r.usage_id::text FROM usage_interval r WHERE r.tenant_id=NEW.tenant_id AND r.ts_start>=lo AND r.ts_start<hi),
+                  supplied AS (SELECT * FROM jsonb_to_recordset(doc->'usage_rows') AS x(api_key_id text,app_id text,cache_read_tokens numeric,cache_write_tokens numeric,deployment_id text,failed_requests numeric,input_tokens numeric,output_tokens numeric,reasoning_tokens numeric,requests numeric,source text,ts_end timestamptz,ts_start timestamptz,usage_id text))
+                  SELECT FROM ((TABLE expected EXCEPT ALL TABLE supplied)
+                    UNION ALL (TABLE supplied EXCEPT ALL TABLE expected)) diff
+                ) THEN RAISE EXCEPTION USING ERRCODE='Z7306',MESSAGE='usage_rows mismatch'; END IF;
+                IF EXISTS (
+                  WITH expected AS (SELECT r.deployment_id::text,r.facility_kwh::numeric,r.gpu_kwh::numeric,r.it_kwh::numeric,r.node_overhead_kwh::numeric,r.rack_id::text,r.residual_kwh::numeric,r.ts_start::timestamptz,r.useful_eot::numeric FROM deployment_energy r WHERE EXISTS (SELECT FROM usage_interval u WHERE u.tenant_id=NEW.tenant_id AND u.ts_start>=lo AND u.ts_start<hi AND u.deployment_id=r.deployment_id AND date_trunc('hour',u.ts_start)=r.ts_start)),
+                  supplied AS (SELECT * FROM jsonb_to_recordset(doc->'energy_hours') AS x(deployment_id text,facility_kwh numeric,gpu_kwh numeric,it_kwh numeric,node_overhead_kwh numeric,rack_id text,residual_kwh numeric,ts_start timestamptz,useful_eot numeric))
+                  SELECT FROM ((TABLE expected EXCEPT ALL TABLE supplied)
+                    UNION ALL (TABLE supplied EXCEPT ALL TABLE expected)) diff
+                ) THEN RAISE EXCEPTION USING ERRCODE='Z7307',MESSAGE='energy_hours mismatch'; END IF;
+                RETURN NULL;
+              END $f$''')
+            expected_codes=dict(valid='allowed',bad_digest='Z7303',invalid_json='Z7304',empty_object='Z7305',tokens='Z7306',energy='Z7307')
+            blocked=0
+            for route,finish in [('SQL',direct),('CTM',lambda:billing.finalize(c,key))]:
+                for variant in ('valid','bad_digest','invalid_json','empty_object','tokens','energy'):
+                    result='allowed'
+                    try:
+                        with db.transaction(force_rollback=True):
+                            finish()
+                            live=json.loads(json.dumps(billing.trace(c,key),default=str))
+                            candidate=json.loads(json.dumps(live))
+                            if variant in ('tokens','energy'):
+                                section,col=('usage_rows','input_tokens') if variant=='tokens' else ('energy_hours','facility_kwh')
+                                check(Decimal(str(live[section][0][col]))==100,'source value')
+                                candidate[section][0][col]=999
+                            if variant=='empty_object':candidate={}
+                            body=json.dumps(candidate,sort_keys=True,separators=(',',':'),allow_nan=False)
+                            if variant=='invalid_json':body='{'
+                            actual=hashlib.sha256(body.encode()).hexdigest()
+                            supplied='0'*64 if variant=='bad_digest' else actual
+                            check((supplied==actual)==(variant!='bad_digest'),'digest fixture')
+                            c.execute('INSERT INTO lab_trace_snapshot VALUES (%s,%s,%s)',(key,body,supplied))
+                            c.execute('SET CONSTRAINTS lab_snapshot_required IMMEDIATE')
+                            check(read_state(key)==('final',draft[1]),'trial status')
+                            archived(None)
+                    except psycopg.Error as exc:
+                        if exc.sqlstate not in expected_codes.values():raise
+                        result=exc.sqlstate
+                    print('guard',route,variant,result)
+                    check(result==expected_codes[variant],'wrong content result')
+                    blocked+=int(result!='allowed')
+                    clean()
+                    archived(None)
+            check(blocked==10,'content holds')
+            print('rollback | draft | no snapshot')
+            with db.transaction():
+                direct()
+                check(observe()['status']=='draft','uncommitted visible')
+                for table,column,ns in sources:
+                    check_writer()
+                c.execute('SELECT finalized_at FROM invoice WHERE invoice_id=%s',(key,))
+                stamp=c.fetchone()['finalized_at']
+                digest=freeze()
+                archived(None)
+            frozen=archived(digest)
+            print('snapshot visible after commit | SHA256',digest)
+            stored=observe()
+            print('SQL committed | observer',stored)
+            check(stored==dict(status='final',total=draft[1],finalized_at=stamp) and stamp is not None,'commit')
+            for table,column,ns in sources:
+                with writer.transaction(force_rollback=True):
+                    update(150)
+                    print(table,'post-commit write allowed | rolled back')
+            with writer.transaction():
+                result=writer.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(key,))
+                check(result.rowcount==0,'duplicate update')
+            check(observe()==stored,'changed final')
+            c.execute('SELECT pid FROM lab_transitions')
+            check([r['pid'] for r in c.fetchall()]==[first],'transition count')
+            print('duplicate affected 0 | timestamp stable | one transition')
+            import inspect
+            print('trace signature',inspect.signature(billing.trace))
+            inspect.signature(billing.trace).bind(c,key)
+            def capture():
+                c.execute('SELECT to_jsonb(i) AS h FROM invoice i WHERE invoice_id=%s',(key,))
+                header=c.fetchone()['h']
+                c.execute('SELECT to_jsonb(l) AS v FROM invoice_line l WHERE invoice_id=%s ORDER BY to_jsonb(l)::text',(key,))
+                lines=[r['v'] for r in c.fetchall()]
+                check(header['status']=='final' and lines,'missing invoice')
+                trace=billing.trace(c,key)
+                check(trace is not None,'missing trace')
+                return header,lines,json.loads(json.dumps(trace,default=str,sort_keys=True))
+            def changes(a,b,path='root'):
+                if a==b:return []
+                if isinstance(a,dict) and isinstance(b,dict):
+                    return [p for k in sorted(set(a)|set(b)) for p in (changes(a[k],b[k],path+'.'+k) if k in a and k in b else [path+'.'+k])]
+                if isinstance(a,list) and isinstance(b,list) and len(a)==len(b):
+                    return [p for j,(x,y) in enumerate(zip(a,b)) for p in changes(x,y,path+'['+str(j)+']')]
+                return [path]
+            base=capture()
+            check(base==capture(),'unstable trace at baseline')
+            check(frozen==base[2],'snapshot vs initial live')
+            drift=[]
+            for table,column,ns in sources:
+                with writer.transaction():update(150)
+                try:
+                    c.execute('SELECT '+column+' AS v FROM '+table+' WHERE ts_start=%s'+(" AND tenant_id='t'" if ns==7208 else ''),(t,))
+                    check(c.fetchone()['v']==150,'source commit invisible')
+                    now=capture()
+                    check(base[:2]==now[:2] and observe()==stored,'invoice changed')
+                    paths=changes(base[2],now[2])
+                    section='usage_rows' if ns==7208 else 'energy_hours'
+                    check(paths==['root.'+section+'[0].'+column],'unexpected drift '+str(paths))
+                    snap=archived(digest)
+                    check(snap==frozen and Decimal(str(snap[section][0][column]))==100 and Decimal(str(now[2][section][0][column]))==150,'snapshot vs live')
+                    print(table,'snapshot 100 | live 150 | digest stable')
+                    drift.append(table)
+                    print(table,'100 -> 150 | header and lines stable | trace differences',len(paths),paths[:12])
+                finally:
+                    with writer.transaction():update(100)
+                check(capture()==base and archived(digest)==frozen,'trace after reset')
+                print(table,'reset OK')
+            print('Trace drift sources',drift)
+            altered=json.loads(json.dumps(frozen))
+            altered['usage_rows'][0]['input_tokens']=999
+            payload=json.dumps(altered,sort_keys=True,separators=(',',':'),allow_nan=False)
+            replacement=hashlib.sha256(payload.encode()).hexdigest()
+            check(replacement!=digest,'invalid fixture')
+            cases=[
+                ('payload','UPDATE lab_trace_snapshot SET payload=%s WHERE inv=%s',(payload,key)),
+                ('digest','UPDATE lab_trace_snapshot SET digest=%s WHERE inv=%s',(replacement,key)),
+                ('both','UPDATE lab_trace_snapshot SET payload=%s,digest=%s WHERE inv=%s',(payload,replacement,key)),
+                ('delete','DELETE FROM lab_trace_snapshot WHERE inv=%s',(key,)),
+                ('truncate','TRUNCATE lab_trace_snapshot',()),
+                ('duplicate','INSERT INTO lab_trace_snapshot VALUES (%s,%s,%s)',(key,payload,replacement))]
+            for guarded in (False,True):
+                if guarded:
+                    c.execute('''CREATE FUNCTION lab_snapshot_guard() RETURNS trigger LANGUAGE plpgsql AS $f$
+                    BEGIN RAISE EXCEPTION USING ERRCODE='Z7301',MESSAGE='snapshot read only'; END $f$''')
+                    c.execute('''CREATE TRIGGER lab_snapshot_guard BEFORE UPDATE OR DELETE OR TRUNCATE
+                      ON lab_trace_snapshot FOR EACH STATEMENT EXECUTE FUNCTION lab_snapshot_guard()''')
+                for name,sql,params in cases:
+                    expected='23505' if name=='duplicate' else ('Z7301' if guarded else 'allowed')
+                    result='allowed'
+                    try:
+                        with writer.transaction(force_rollback=True):
+                            writer.execute(sql,params)
+                            row=writer.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(key,)).fetchone()
+                            if name in ('delete','truncate'):
+                                check(row is None,'row still present')
+                            else:
+                                same=hashlib.sha256(row['payload'].encode()).hexdigest()==row['digest']
+                                check(same==(name=='both'),'digest test')
+                                if name=='both':
+                                    check(row['digest']!=digest and json.loads(row['payload'])==altered,'external comparison')
+                                    print('both | local hash matches | original reference differs')
+                    except psycopg.Error as exc:
+                        result=exc.sqlstate
+                    print('guard' if guarded else 'baseline',name,result)
+                    check(result==expected,'unexpected snapshot result '+name)
+                    check(archived(digest)==frozen and observe()==stored,'rollback state')
+            import copy
+            start=t+dt.timedelta(days=7)
+            with db.transaction(force_rollback=True):
+                for j,(tokens,energy) in enumerate([(100,100),(250,160)]):
+                    a=start+dt.timedelta(hours=j)
+                    b=a+dt.timedelta(hours=1)
+                    c.execute("INSERT INTO usage_interval(ts_start,ts_end,tenant_id,app_id,deployment_id,input_tokens,requests,source) VALUES (%s,%s,'t','a','d',%s,2,'gateway')",(a,b,tokens))
+                    c.execute("INSERT INTO deployment_energy(deployment_id,rack_id,ts_start,facility_kwh,useful_eot) VALUES ('d','r',%s,%s,20)",(a,energy))
+                    c.execute("INSERT INTO power_price(site_id,ts_start,ts_end,energy_per_kwh,grid_per_kwh,tax_per_kwh) VALUES ('s',%s,%s,0.15,0.03,0.02)",(a,b))
+                multi=billing.generate(c,'t',start.date(),start.date()+dt.timedelta(days=1))['invoice_id']
+                check(multi!=key,'separate invoice')
+                with db.transaction(force_rollback=True):
+                    billing.finalize(c,multi)
+                    ref=json.loads(json.dumps(billing.trace(c,multi),default=str))
+                results39=[]
+                c.execute('CREATE TEMP TABLE lab_expected_rows(section text, item jsonb) ON COMMIT DROP')
+                for section,col,vals in [('usage_rows','input_tokens',[100,250]),('energy_hours','facility_kwh',[100,160])]:
+                    rows=ref[section]
+                    print(section,'fields',sorted(rows[0]),'rows',len(rows))
+                    check(len(rows)==2 and sorted(Decimal(str(r[col])) for r in rows)==vals,'source fixture')
+                    check(any(rows[0][f]!=rows[1][f] for f in rows[0] if f!=col),'missing row identity')
+                    for row in rows:
+                        c.execute('INSERT INTO lab_expected_rows VALUES (%s,%s::jsonb)',(section,json.dumps(row)))
+                    for mode38 in ('valid','reversed','swap_values','missing','duplicate','extra'):
+                        candidate=copy.deepcopy(rows)
+                        if mode38=='reversed':candidate.reverse()
+                        if mode38=='swap_values':
+                            candidate[0][col],candidate[1][col]=candidate[1][col],candidate[0][col]
+                            check(sum(Decimal(str(r[col])) for r in candidate)==sum(vals),'sum changed')
+                        if mode38=='missing':candidate.pop()
+                        if mode38=='duplicate':candidate[1]=candidate[0]
+                        if mode38=='extra':candidate.append(candidate[0])
+                        c.execute('''WITH expected AS (SELECT item FROM lab_expected_rows WHERE section=%s),
+                            supplied AS (SELECT value AS item FROM jsonb_array_elements(%s::jsonb))
+                            SELECT count(*) AS n FROM (
+                              (TABLE expected EXCEPT ALL TABLE supplied)
+                              UNION ALL (TABLE supplied EXCEPT ALL TABLE expected)
+                            ) diff''',(section,json.dumps(candidate)))
+                        n=c.fetchone()['n']
+                        print(section,mode38,'differences',n)
+                        check(n==dict(valid=0,reversed=0,swap_values=4,missing=1,duplicate=2,extra=1)[mode38],'row comparison')
+                        for route in ('SQL','CTM'):
+                            outcome='allowed'
+                            stage='start'
+                            try:
+                                with db.transaction(force_rollback=True):
+                                    if route=='CTM':billing.finalize(c,multi)
+                                    else:
+                                        c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(multi,))
+                                        check(c.rowcount==1,'multi SQL')
+                                    data=json.loads(json.dumps(billing.trace(c,multi),default=str))
+                                    data[section]=candidate
+                                    body=json.dumps(data,sort_keys=True,separators=(',',':'),allow_nan=False)
+                                    c.execute('INSERT INTO lab_trace_snapshot VALUES (%s,%s,%s)',(multi,body,hashlib.sha256(body.encode()).hexdigest()))
+                                    stage='constraint'
+                                    c.execute('SET CONSTRAINTS lab_snapshot_required IMMEDIATE')
+                            except psycopg.Error as exc:
+                                if stage!='constraint' or exc.sqlstate not in ('Z7306','Z7307'):raise
+                                outcome=exc.sqlstate
+                            print('trigger',route,section,mode38,outcome)
+                            check(outcome==('allowed' if n==0 else 'Z7306' if section=='usage_rows' else 'Z7307'),'trigger result')
+                            check(read_state(multi)[0]=='draft','savepoint rollback')
+                            results39.append(outcome)
+                check([results39.count(v) for v in ('allowed','Z7306','Z7307')]==[8,8,8],'counts')
+            check(observe()==stored and archived(digest)==frozen,'original changed')
+            c.execute('SELECT count(*) AS n FROM invoice WHERE invoice_id=%s',(multi,))
+            check(c.fetchone()['n']==0,'multi rollback')
+            print('two-hour reference comparison | 4 allowed | 8 differences detected | rollback')
+            def inspect40(inv):
+                return writer.execute('''SELECT status,total,finalized_at,
+                   (SELECT count(*) FROM lab_transitions WHERE inv=%s) AS transitions,
+                   (SELECT count(*) FROM lab_trace_snapshot WHERE inv=%s) AS snapshots
+                   FROM invoice WHERE invoice_id=%s''',(inv,inv,inv)).fetchone()
+            for route,offset in [('SQL',7),('CTM',10)]:
+                start=t+dt.timedelta(days=offset)
+                with db.transaction():
+                    for j,(tokens,energy) in enumerate([(100,100),(250,160)]):
+                        a=start+dt.timedelta(hours=j)
+                        b=a+dt.timedelta(hours=1)
+                        c.execute("INSERT INTO usage_interval(ts_start,ts_end,tenant_id,app_id,deployment_id,input_tokens,requests,source) VALUES (%s,%s,'t','a','d',%s,2,'gateway')",(a,b,tokens))
+                        c.execute("INSERT INTO deployment_energy(deployment_id,rack_id,ts_start,facility_kwh,useful_eot) VALUES ('d','r',%s,%s,20)",(a,energy))
+                        c.execute("INSERT INTO power_price(site_id,ts_start,ts_end,energy_per_kwh,grid_per_kwh,tax_per_kwh) VALUES ('s',%s,%s,0.15,0.03,0.02)",(a,b))
+                    multi=billing.generate(c,'t',start.date(),start.date()+dt.timedelta(days=1))['invoice_id']
+                initial=inspect40(multi)
+                check(initial['status']=='draft' and initial['transitions']==initial['snapshots']==0 and initial['finalized_at'] is None,'draft fixture')
+                for which,expected40 in [('usage_rows','Z7306'),('energy_hours','Z7307'),('valid','committed')]:
+                    stage='prepare'
+                    outcome='committed'
+                    try:
+                        with db.transaction():
+                            if route=='CTM':billing.finalize(c,multi)
+                            else:
+                                c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(multi,))
+                                check(c.rowcount==1,'SQL final')
+                            data=json.loads(json.dumps(billing.trace(c,multi),default=str))
+                            check(len(data['usage_rows'])==len(data['energy_hours'])==2,'source rows')
+                            if which!='valid':
+                                col='input_tokens' if which=='usage_rows' else 'facility_kwh'
+                                x,y=data[which]
+                                check(x[col]!=y[col],'distinct source values')
+                                x[col],y[col]=y[col],x[col]
+                            body=json.dumps(data,sort_keys=True,separators=(',',':'),allow_nan=False)
+                            sig=hashlib.sha256(body.encode()).hexdigest()
+                            c.execute('INSERT INTO lab_trace_snapshot VALUES (%s,%s,%s)',(multi,body,sig))
+                            check(read_state(multi)==('final',initial['total']) and inspect40(multi)==initial,'visibility')
+                            stage='commit'
+                    except psycopg.Error as exc:
+                        if stage!='commit' or exc.sqlstate not in ('Z7306','Z7307'):raise
+                        outcome=exc.sqlstate
+                    print('commit test',route,which,outcome)
+                    check(outcome==expected40,'unexpected commit result')
+                    observed=inspect40(multi)
+                    if which!='valid':
+                        check(observed==initial,'incomplete rollback')
+                    else:
+                        check(observed['status']=='final' and observed['total']==initial['total'] and observed['finalized_at'] is not None and observed['transitions']==observed['snapshots']==1,'final state')
+                        row=writer.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                        check(row==dict(payload=body,digest=sig),'stored snapshot')
+                        print(route,'observer',observed,'payload and digest OK')
+            check(observe()==stored and archived(digest)==frozen,'original changed after commits')
+            c.execute('''CREATE FUNCTION lab_auto_snapshot() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $f$
+              DECLARE body text;
+                lo timestamptz:=NEW.period_start::timestamp AT TIME ZONE 'UTC';
+                hi timestamptz:=NEW.period_end::timestamp AT TIME ZONE 'UTC';
+              BEGIN
+                WITH u AS (SELECT api_key_id,app_id,cache_read_tokens,cache_write_tokens,deployment_id,failed_requests,input_tokens,output_tokens,reasoning_tokens,requests,source,ts_end,ts_start,usage_id
+                  FROM usage_interval WHERE tenant_id=NEW.tenant_id AND ts_start>=lo AND ts_start<hi),
+                e AS (SELECT deployment_id,facility_kwh,gpu_kwh,it_kwh,node_overhead_kwh,rack_id,residual_kwh,ts_start,useful_eot
+                  FROM deployment_energy r WHERE EXISTS (SELECT FROM u WHERE u.deployment_id=r.deployment_id AND date_trunc('hour',u.ts_start)=r.ts_start))
+                , readings AS (
+                    SELECT m.meter_id,m.meter_point,m.level,mr.quality,count(*) AS intervals,round(sum(mr.energy_kwh),6) AS energy_kwh
+                    FROM meter_reading mr JOIN meter m USING(meter_id)
+                    LEFT JOIN node n ON n.node_id=m.node_id LEFT JOIN gpu g ON g.gpu_uuid=m.gpu_uuid
+                    LEFT JOIN node gn ON gn.node_id=g.node_id
+                    WHERE mr.ts_start>=lo AND mr.ts_start<hi AND coalesce(m.rack_id,n.rack_id,gn.rack_id) IN (SELECT rack_id FROM e)
+                    GROUP BY 1,2,3,4)
+                SELECT jsonb_build_object('invoice_id',NEW.invoice_id::text,'total',NEW.total,'format_version',2,
+                  'invoice',to_jsonb(NEW),
+                  'meter_readings',coalesce((SELECT jsonb_agg(to_jsonb(readings) ORDER BY meter_point,meter_id,quality) FROM readings),'[]'::jsonb),
+                  'usage_rows',coalesce((SELECT jsonb_agg(to_jsonb(u) ORDER BY ts_start,usage_id) FROM u),'[]'::jsonb),
+                  'energy_hours',coalesce((SELECT jsonb_agg(to_jsonb(e) ORDER BY ts_start,deployment_id,rack_id) FROM e),'[]'::jsonb))::text INTO body;
+                INSERT INTO lab_trace_snapshot(inv,payload,digest) VALUES(NEW.invoice_id::text,body,encode(sha256(convert_to(body,'UTF8')),'hex'));
+                RETURN NULL;
+              END $f$''')
+            c.execute('''CREATE TRIGGER lab_auto AFTER UPDATE ON invoice FOR EACH ROW
+              WHEN (OLD.status='draft' AND NEW.status='final') EXECUTE FUNCTION lab_auto_snapshot()''')
+            import ast,textwrap
+            trace43=ast.parse(textwrap.dedent(inspect.getsource(billing.trace)))
+            for node43 in ast.walk(trace43):
+                if isinstance(node43,ast.Constant) and isinstance(node43.value,str) and 'meter' in node43.value.lower() and 'select' in node43.value.lower():
+                    print('meter SQL from billing.trace',' '.join(node43.value.split()))
+            for rel43 in ('meter','meter_reading','invoice','invoice_line'):
+                c.execute('SELECT column_name,data_type,is_nullable,column_default IS NOT NULL AS has_default FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=%s ORDER BY ordinal_position',(rel43,))
+                cols43=c.fetchall()
+                print('schema',rel43,[(r['column_name'],r['data_type']) for r in cols43])
+                print('required without default',rel43,[r['column_name'] for r in cols43 if r['is_nullable']=='NO' and not r['has_default']])
+                if rel43.startswith('meter'):
+                    c.execute('SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint WHERE conrelid=%s::regclass ORDER BY conname',(rel43,))
+                    print(rel43,'rules',[r['rule'] for r in c.fetchall()])
+                    print(rel43,'lab rows',db.execute('SELECT count(*) AS n FROM '+rel43).fetchone()['n'])
+            coverage43=[]
+            def shape43(x):
+                if isinstance(x,dict):return sorted(x)
+                if isinstance(x,list):return ('rows',len(x),'fields',sorted({k for row in x if isinstance(row,dict) for k in row}))
+                return type(x).__name__
+            trials46=[]
+            outcomes47=[]
+            c.execute('''CREATE FUNCTION lab_check46() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $f$
+              DECLARE j jsonb;
+                lo timestamptz:=NEW.period_start::timestamp AT TIME ZONE 'UTC';
+                hi timestamptz:=NEW.period_end::timestamp AT TIME ZONE 'UTC';
+              BEGIN
+                SELECT payload::jsonb INTO j FROM lab_trace_snapshot WHERE inv=NEW.invoice_id::text;
+                IF j->'invoice' IS DISTINCT FROM to_jsonb(NEW)
+                   OR j->'invoice_id' IS DISTINCT FROM to_jsonb(NEW.invoice_id::text)
+                   OR j->'total' IS DISTINCT FROM to_jsonb(NEW.total)
+                   OR j->'format_version' IS DISTINCT FROM '2'::jsonb THEN
+                  RAISE EXCEPTION USING ERRCODE='Z7308',MESSAGE='snapshot header mismatch';
+                END IF;
+                IF jsonb_typeof(j->'meter_readings') IS DISTINCT FROM 'array' THEN
+                  RAISE EXCEPTION USING ERRCODE='Z7309',MESSAGE='meter array required';
+                END IF;
+                IF EXISTS (
+                  WITH racks AS (
+                    SELECT DISTINCT d.rack_id FROM deployment_energy d JOIN usage_interval u
+                      ON d.deployment_id=u.deployment_id AND d.ts_start=date_trunc('hour',u.ts_start)
+                    WHERE u.tenant_id=NEW.tenant_id AND u.ts_start>=lo AND u.ts_start<hi
+                  ), totals AS (
+                    SELECT m.meter_id,m.meter_point,m.level,mr.quality,count(*) AS intervals,round(sum(mr.energy_kwh),6) AS energy_kwh
+                    FROM meter m JOIN meter_reading mr USING(meter_id)
+                    LEFT JOIN node n ON n.node_id=m.node_id LEFT JOIN gpu g ON g.gpu_uuid=m.gpu_uuid
+                    LEFT JOIN node gn ON gn.node_id=g.node_id
+                    JOIN racks r ON r.rack_id=coalesce(m.rack_id,n.rack_id,gn.rack_id)
+                    WHERE mr.ts_start>=lo AND mr.ts_start<hi GROUP BY 1,2,3,4
+                  ), expected AS (SELECT to_jsonb(totals) FROM totals),
+                  supplied AS (SELECT value FROM jsonb_array_elements(j->'meter_readings'))
+                  SELECT FROM ((TABLE expected EXCEPT ALL TABLE supplied)
+                    UNION ALL (TABLE supplied EXCEPT ALL TABLE expected)) diff
+                ) THEN RAISE EXCEPTION USING ERRCODE='Z7309',MESSAGE='meter groups mismatch'; END IF;
+                RETURN NULL;
+              END $f$''')
+            def install46():
+                c.execute('''CREATE CONSTRAINT TRIGGER lab_verify46 AFTER UPDATE ON invoice
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (OLD.status='draft' AND NEW.status='final')
+                    EXECUTE FUNCTION lab_check46()''')
+            trials45=[]
+            c.execute('''CREATE FUNCTION lab_fixture45() RETURNS trigger LANGUAGE plpgsql AS $f$
+              DECLARE mode45 text:=current_setting('lab.variant45',true); j jsonb:=NEW.payload::jsonb;
+              BEGIN
+                CASE mode45
+                  WHEN 'header_missing' THEN j:=j-'invoice';
+                  WHEN 'total' THEN j:=jsonb_set(j,'{invoice,total}','999'::jsonb);
+                  WHEN 'tenant' THEN j:=jsonb_set(j,'{invoice,tenant_id}',to_jsonb('t2'::text));
+                  WHEN 'meter_missing' THEN j:=j-'meter_readings';
+                  WHEN 'meter_energy' THEN j:=jsonb_set(j,'{meter_readings,0,energy_kwh}','999'::jsonb);
+                  WHEN 'meter_count' THEN j:=jsonb_set(j,'{meter_readings,0,intervals}','99'::jsonb);
+                  WHEN 'meter_rack' THEN j:=jsonb_set(j,'{meter_readings,0,meter_id}',to_jsonb('out44'::text));
+                  ELSE RETURN NEW;
+                END CASE;
+                IF j=NEW.payload::jsonb THEN RAISE EXCEPTION 'fixture unchanged'; END IF;
+                NEW.payload:=j::text;
+                NEW.digest:=encode(sha256(convert_to(NEW.payload,'UTF8')),'hex');
+                RETURN NEW;
+              END $f$''')
+            verified42=[]
+            c.execute("INSERT INTO rack(rack_id,site_id) VALUES ('outside44','s')")
+            c.execute("INSERT INTO meter(meter_id,level,rack_id,meter_point) VALUES ('in44','rack','r','M3'),('out44','rack','outside44','M3')")
+            def groups44(data):
+                return sorted((r['meter_id'],r['meter_point'],r['level'],r['quality'],int(r['intervals']),Decimal(str(r['energy_kwh']))) for r in data['meter_readings'])
+            def expected44(kwh):
+                return sorted([('in44','M3','rack',q,n,Decimal(v)) for q,n,v in [('measured',2,kwh),('estimated',1,4),('gap_filled',1,2)]])
+            for route,offset in [('SQL',13),('CTM',16)]:
+                start=t+dt.timedelta(days=offset)
+                with db.transaction():
+                    for j,(tokens,energy) in enumerate([(100,100),(250,160)]):
+                        a=start+dt.timedelta(hours=j)
+                        b=a+dt.timedelta(hours=1)
+                        c.execute("INSERT INTO usage_interval(ts_start,ts_end,tenant_id,app_id,deployment_id,input_tokens,requests,source) VALUES (%s,%s,'t','a','d',%s,2,'gateway')",(a,b,tokens))
+                        c.execute("INSERT INTO deployment_energy(deployment_id,rack_id,ts_start,facility_kwh,useful_eot) VALUES ('d','r',%s,%s,20)",(a,energy))
+                        c.execute("INSERT INTO power_price(site_id,ts_start,ts_end,energy_per_kwh,grid_per_kwh,tax_per_kwh) VALUES ('s',%s,%s,0.15,0.03,0.02)",(a,b))
+                    for mid,hour,quality,amount in [('in44',-1,'measured',701),('in44',0,'measured',10),('in44',1,'measured',15),('in44',2,'estimated',4),('in44',23,'gap_filled',2),('in44',24,'measured',702),('out44',0,'measured',703)]:
+                        at=start+dt.timedelta(hours=hour)
+                        c.execute('INSERT INTO meter_reading(meter_id,ts_start,ts_end,quality,energy_kwh) VALUES(%s,%s,%s,%s,%s)',(mid,at,at+dt.timedelta(hours=1),quality,amount))
+                    multi=billing.generate(c,'t',start.date(),start.date()+dt.timedelta(days=1))['invoice_id']
+                initial=inspect40(multi)
+                check(initial['status']=='draft' and initial['transitions']==initial['snapshots']==0 and initial['finalized_at'] is None,'draft fixture')
+                for variant45 in ('valid','header_missing','total','tenant','meter_missing','meter_energy','meter_count','meter_rack'):
+                    result45='allowed'
+                    stage45='setup'
+                    try:
+                        with db.transaction(force_rollback=True):
+                            c.execute('CREATE TRIGGER lab_fixture45 BEFORE INSERT ON lab_trace_snapshot FOR EACH ROW EXECUTE FUNCTION lab_fixture45()')
+                            c.execute("SELECT set_config('lab.variant45',%s,true)",(variant45,))
+                            c.fetchone()
+                            if route=='CTM':billing.finalize(c,multi)
+                            else:
+                                c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(multi,))
+                                check(c.rowcount==1,'SQL trial')
+                            trial45=db.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                            check(trial45 and hashlib.sha256(trial45['payload'].encode()).hexdigest()==trial45['digest'],'fixture hash')
+                            check(inspect40(multi)==initial,'trial visible')
+                            stage45='constraint'
+                            c.execute('SET CONSTRAINTS lab_snapshot_required IMMEDIATE')
+                    except psycopg.Error as exc:
+                        if stage45!='constraint' or not exc.sqlstate or not exc.sqlstate.startswith('Z73'):raise
+                        result45=exc.sqlstate
+                    check(inspect40(multi)==initial,'trial rollback')
+                    if variant45=='valid':check(result45=='allowed','valid control')
+                    print('content45',route,variant45,result45,'rollback OK')
+                    trials45.append((route,variant45,result45))
+                install46()
+                for variant45 in ('valid','header_missing','total','tenant','meter_missing','meter_energy','meter_count','meter_rack'):
+                    result45='allowed'
+                    stage45='setup'
+                    try:
+                        with db.transaction(force_rollback=True):
+                            c.execute('CREATE TRIGGER lab_fixture45 BEFORE INSERT ON lab_trace_snapshot FOR EACH ROW EXECUTE FUNCTION lab_fixture45()')
+                            c.execute("SELECT set_config('lab.variant45',%s,true)",(variant45,))
+                            c.fetchone()
+                            if route=='CTM':billing.finalize(c,multi)
+                            else:
+                                c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(multi,))
+                                check(c.rowcount==1,'SQL trial')
+                            trial45=db.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                            check(trial45 and hashlib.sha256(trial45['payload'].encode()).hexdigest()==trial45['digest'],'fixture hash')
+                            check(inspect40(multi)==initial,'trial visible')
+                            stage45='constraint'
+                            c.execute('SET CONSTRAINTS lab_snapshot_required, lab_verify46 IMMEDIATE')
+                    except psycopg.Error as exc:
+                        if stage45!='constraint' or not exc.sqlstate or not exc.sqlstate.startswith('Z73'):raise
+                        result45=exc.sqlstate
+                    check(inspect40(multi)==initial,'trial rollback')
+                    if variant45=='valid':check(result45=='allowed','valid control')
+                    print('guard46',route,variant45,result45,'rollback OK')
+                    expected46='allowed' if variant45=='valid' else ('Z7309' if variant45.startswith('meter_') else 'Z7308')
+                    check(result45==expected46,'unexpected guard46 result')
+                    trials46.append((route,variant45,result45))
+                def change47(old,new,undo47=False):
+                    with writer.transaction(force_rollback=undo47):
+                        writer.execute("SET LOCAL lock_timeout='700ms'")
+                        check(writer.execute("UPDATE meter_reading SET energy_kwh=%s WHERE meter_id='in44' AND ts_start=%s AND energy_kwh=%s",(new,start,old)).rowcount==1,'meter fixture')
+                for timing in ('writer_rollback','before_check','after_check'):
+                    changed=False
+                    stage='start'
+                    result='allowed'
+                    try:
+                        with db.transaction(force_rollback=True):
+                            if route=='CTM':billing.finalize(c,multi)
+                            else:
+                                c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(multi,))
+                                check(c.rowcount==1,'SQL trial')
+                            def frozen47():
+                                r=db.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                                check(r and hashlib.sha256(r['payload'].encode()).hexdigest()==r['digest'],'snapshot hash')
+                                return groups44(json.loads(r['payload'],parse_float=Decimal))
+                            check(frozen47()==expected44(25),'initial meter groups')
+                            if timing=='after_check':
+                                stage='early check'
+                                c.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                            stage='writer'
+                            change47(10,17,timing=='writer_rollback')
+                            changed=timing!='writer_rollback'
+                            stage='compare'
+                            check(inspect40(multi)==initial,'uncommitted visible')
+                            live47=groups44(billing.trace(c,multi))
+                            check(live47==expected44(32 if changed else 25) and frozen47()==expected44(25),'meter comparison')
+                            print(route,timing,'snapshot 25 | live',32 if changed else 25)
+                            stage='check'
+                            c.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                    except psycopg.Error as exc:
+                        if (stage,exc.sqlstate) not in [('writer','55P03'),('check','Z7309')]:raise
+                        result=exc.sqlstate
+                    finally:
+                        if changed:change47(17,10)
+                    check(inspect40(multi)==initial,'rollback state')
+                    check(writer.execute("SELECT energy_kwh FROM meter_reading WHERE meter_id='in44' AND ts_start=%s",(start,)).fetchone()['energy_kwh']==10,'reset')
+                    print('meter47',route,timing,result,'draft | no snapshot | reset OK')
+                    outcomes47.append((route,timing,result))
+                    if timing=='writer_rollback' and result!='55P03':check(result=='allowed','rollback control')
+                check(len(outcomes47) in (3,6),'timing coverage')
+                for undo in (True,False):
+                    with db.transaction(force_rollback=undo):
+                        if route=='CTM':billing.finalize(c,multi)
+                        else:
+                            c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(multi,))
+                            check(c.rowcount==1,'auto SQL')
+                        snap=db.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                        check(snap and inspect40(multi)==initial,'auto visibility')
+                        check(hashlib.sha256(snap['payload'].encode()).hexdigest()==snap['digest'],'auto hash')
+                        doc=json.loads(snap['payload'],parse_float=Decimal)
+                        check(doc['invoice_id']==str(multi) and doc['total']==initial['total']==Decimal('70.35'),'auto header')
+                        check([r['input_tokens'] for r in doc['usage_rows']]==[100,250],'auto usage')
+                        check([r['facility_kwh'] for r in doc['energy_hours']]==[100,160],'auto energy')
+                    state=inspect40(multi)
+                    if undo:
+                        check(state==initial,'auto rollback')
+                        print('automatic',route,'rollback OK | draft | no snapshot')
+                    else:
+                        check(state['status']=='final' and state['total']==initial['total'] and state['finalized_at'] is not None and state['snapshots']==state['transitions']==1,'auto commit')
+                        check(writer.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()==snap,'auto observer')
+                        print('automatic',route,'commit OK | 70.35 | 2 + 2 rows | digest OK')
+                        def trace42():
+                            return json.loads(json.dumps(billing.trace(c,multi),default=str),parse_float=Decimal)
+                        def norm42(k,v):
+                            if v is None:return None
+                            if k in ('ts_start','ts_end'):
+                                d=dt.datetime.fromisoformat(str(v))
+                                check(d.tzinfo is not None,'timestamp timezone')
+                                return d.astimezone(dt.timezone.utc)
+                            if k.endswith('_id') or k=='source':return str(v)
+                            if k.endswith(('_tokens','_kwh')) or k in ('requests','failed_requests','useful_eot','total'):return Decimal(str(v))
+                            return v
+                        def compare42(section,live):
+                            def rows42(obj):
+                                return sorted(obj[section],key=lambda r:norm42('ts_start',r['ts_start']))
+                            left,right=rows42(doc),rows42(live)
+                            check(len(left)==len(right)==2,'two rows')
+                            check(len({norm42('ts_start',r['ts_start']) for r in left})==2,'two distinct hours')
+                            return [(j,k) for j,(a,b) in enumerate(zip(left,right))
+                                    for k in sorted(set(a)|set(b))
+                                    if k not in a or k not in b or norm42(k,a[k])!=norm42(k,b[k])]
+                        before=trace42()
+                        def header44(data):
+                            obj=dict(data['invoice'])
+                            for col in ('created_at','finalized_at'):
+                                obj[col]=dt.datetime.fromisoformat(obj[col]).astimezone(dt.timezone.utc)
+                            obj['total']=Decimal(str(obj['total']))
+                            return obj
+                        print(route,'meter groups snapshot',groups44(doc),'live',groups44(before))
+                        check(header44(before)==header44(doc),'invoice header')
+                        check(groups44(before)==groups44(doc)==expected44(25),'meter selection')
+                        def set44(old,new):
+                            with writer.transaction():
+                                check(writer.execute("UPDATE meter_reading SET energy_kwh=%s WHERE meter_id='in44' AND ts_start=%s AND energy_kwh=%s",(new,start,old)).rowcount==1,'meter change')
+                        set44(10,17)
+                        try:
+                            live44=trace42()
+                            check(groups44(live44)==expected44(32),'live aggregate')
+                            check(header44(live44)==header44(doc),'invoice drift')
+                            saved44=writer.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                            check(saved44==snap and groups44(json.loads(saved44['payload'],parse_float=Decimal))==expected44(25),'archive drift')
+                        finally:
+                            set44(17,10)
+                        check(groups44(trace42())==expected44(25),'meter reset')
+                        print(route,'header matched | measured snapshot 25 live 32 | reset OK')
+                        check('invoice' in before and 'meter_readings' in before,'trace keys')
+                        inv43=before['invoice']
+                        readings43=before['meter_readings']
+                        print(route,'trace invoice shape',shape43(inv43))
+                        print(route,'trace meter_readings shape',shape43(readings43))
+                        raw43=db.execute('SELECT to_jsonb(i) AS h FROM invoice i WHERE invoice_id=%s',(multi,)).fetchone()['h']
+                        if isinstance(inv43,dict):
+                            print(route,'trace invoice only',sorted(set(inv43)-set(raw43)),'table only',sorted(set(raw43)-set(inv43)))
+                            for field43 in ('invoice_id','total'):
+                                if field43 in inv43:
+                                    check(norm42(field43,inv43[field43])==norm42(field43,doc[field43]),'invoice field '+field43)
+                                    print(route,field43,'matches snapshot')
+                            for field43,value43 in inv43.items():
+                                if isinstance(value43,(dict,list)):
+                                    print(route,'nested',field43,shape43(value43))
+                        print(route,'meter coverage', 'EMPTY' if not readings43 else 'PRESENT')
+                        coverage43.append(route)
+                        sections=('usage_rows','energy_hours')
+                        print(route,'trace keys',sorted(before),'snapshot keys',sorted(doc))
+                        print(route,'trace-only keys',sorted(set(before)-set(doc)),'snapshot-only keys',sorted(set(doc)-set(before)))
+                        for k in ('invoice','meter_readings'):
+                            print(route,'shared field',k,'equal',(header44(before)==header44(doc) if k=='invoice' else groups44(before)==groups44(doc)))
+                        for section in sections:
+                            differences=compare42(section,before)
+                            print(route,section,'initial differences',differences)
+                            check(not differences,'initial row mismatch')
+                        for section,table,column in [('usage_rows','usage_interval','input_tokens'),('energy_hours','deployment_energy','facility_kwh')]:
+                            where=" WHERE ts_start=%s AND deployment_id='d'"+(" AND tenant_id='t'" if section=='usage_rows' else '')
+                            def change42(old,new):
+                                with writer.transaction():
+                                    check(writer.execute('UPDATE '+table+' SET '+column+'=%s'+where+' AND '+column+'=%s',(new,start,old)).rowcount==1,'one row expected')
+                            change42(100,150)
+                            try:
+                                live=trace42()
+                                print(route,section,'changed trace keys',sorted(k for k in set(before)|set(live) if k not in before or k not in live or before[k]!=live[k]))
+                                for part in sections:
+                                    diff=compare42(part,live)
+                                    print(route,part,'changed differences',diff)
+                                    check(diff==([(0,column)] if section==part else []),'unexpected source drift')
+                                check(inspect40(multi)==state,'invoice drift')
+                                saved=writer.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                                check(saved==snap and hashlib.sha256(saved['payload'].encode()).hexdigest()==saved['digest'],'snapshot drift')
+                            finally:
+                                change42(150,100)
+                            restored=trace42()
+                            check(all(not compare42(part,restored) for part in sections),'reset rows')
+                            print(route,section,'reset OK | snapshot stable')
+                            verified42.append((route,section))
+                if route=='SQL':
+                    c.execute('DROP TRIGGER lab_verify46 ON invoice')
+            check(all(o=='allowed' for r,v,o in trials45),'baseline changed')
+            check([sum(o==code for r,v,o in trials46) for code in ('allowed','Z7308','Z7309')]==[2,6,8],'guard46 counts')
+            print('Guard46 | 2 valid | 6 header holds | 8 meter holds')
+            check(len(outcomes47)==6,'meter test coverage')
+            print('Meter47 results',outcomes47)
+            check(len(trials45)==16,'trial coverage')
+            print('Content45 | valid controls 2 | invalid accepted',sum(v!='valid' and o=='allowed' for r,v,o in trials45),'of 14 | all rolled back')
+            check(verified42==[(r,k) for r in ('SQL','CTM') for k in ('usage_rows','energy_hours')],'incomplete trace coverage')
+            check(coverage43==['SQL','CTM'],'coverage inventory')
+            print('Trace checks completed',verified42)
+            outcomes48=[]
+            for route,offset in [('SQL',20),('CTM',24)]:
+                start=t+dt.timedelta(days=offset)
+                with db.transaction():
+                    for j,(tokens,energy) in enumerate([(100,100),(250,160)]):
+                        a=start+dt.timedelta(hours=j)
+                        b=a+dt.timedelta(hours=1)
+                        c.execute("INSERT INTO usage_interval(ts_start,ts_end,tenant_id,app_id,deployment_id,input_tokens,requests,source) VALUES (%s,%s,'t','a','d',%s,2,'gateway')",(a,b,tokens))
+                        c.execute("INSERT INTO deployment_energy(deployment_id,rack_id,ts_start,facility_kwh,useful_eot) VALUES ('d','r',%s,%s,20)",(a,energy))
+                        c.execute("INSERT INTO power_price(site_id,ts_start,ts_end,energy_per_kwh,grid_per_kwh,tax_per_kwh) VALUES ('s',%s,%s,0.15,0.03,0.02)",(a,b))
+                    for mid,hour,quality,amount in [('in44',-1,'measured',701),('in44',0,'measured',10),('in44',1,'measured',15),('in44',2,'estimated',4),('in44',23,'gap_filled',2),('in44',24,'measured',702),('out44',0,'measured',703)]:
+                        at=start+dt.timedelta(hours=hour)
+                        c.execute('INSERT INTO meter_reading(meter_id,ts_start,ts_end,quality,energy_kwh) VALUES(%s,%s,%s,%s,%s)',(mid,at,at+dt.timedelta(hours=1),quality,amount))
+                    multi=billing.generate(c,'t',start.date(),start.date()+dt.timedelta(days=1))['invoice_id']
+                initial=inspect40(multi)
+                check(initial['status']=='draft' and initial['transitions']==initial['snapshots']==0 and initial['finalized_at'] is None,'draft fixture')
+                for early48 in (False,True):
+                    changed48=False
+                    stage48='prepare'
+                    result48='committed'
+                    try:
+                        with db.transaction():
+                            if route=='CTM':billing.finalize(c,multi)
+                            else:
+                                c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(multi,))
+                                check(c.rowcount==1,'SQL48')
+                            if early48:c.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                            change47(10,17)
+                            changed48=True
+                            check(inspect40(multi)==initial,'early visibility48')
+                            check(groups44(billing.trace(c,multi))==expected44(32),'source48')
+                            stage48='commit'
+                    except psycopg.Error as exc:
+                        if stage48!='commit' or exc.sqlstate!='Z7309':raise
+                        result48=exc.sqlstate
+                    try:
+                        state48=inspect40(multi)
+                        print('meter48',route,'early' if early48 else 'deferred',result48,state48)
+                        if result48=='committed':
+                            row48=writer.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                            check(state48['status']=='final' and state48['transitions']==state48['snapshots']==1 and state48['total']==initial['total'],'stored48')
+                            check(hashlib.sha256(row48['payload'].encode()).hexdigest()==row48['digest'],'digest48')
+                            check(groups44(json.loads(row48['payload'],parse_float=Decimal))==expected44(25),'archive48')
+                            with writer.cursor() as obs48:
+                                check(groups44(billing.trace(obs48,multi))==expected44(32),'live48')
+                            print('meter48',route,'observer confirmed stored 25 live 32')
+                        else:check(state48==initial,'rollback48')
+                        outcomes48.append((route,early48,result48))
+                    finally:
+                        if changed48:change47(17,10)
+                    if result48=='committed':break
+            print('Meter48 results',outcomes48)
+            check(outcomes48==[(r,e,'committed' if e else 'Z7309') for r in ('SQL','CTM') for e in (False,True)],'review actual commit results')
+            c.execute('''CREATE FUNCTION lab_meter_writer49() RETURNS trigger LANGUAGE plpgsql AS $f$
+              DECLARE a int; b int; k int;
+              BEGIN
+                IF TG_OP<>'INSERT' THEN a:=hashtext(OLD.meter_id||':'||((OLD.ts_start AT TIME ZONE 'UTC')::date-date '2000-01-01')::text); END IF;
+                IF TG_OP<>'DELETE' THEN b:=hashtext(NEW.meter_id||':'||((NEW.ts_start AT TIME ZONE 'UTC')::date-date '2000-01-01')::text); END IF;
+                FOR k IN SELECT DISTINCT v FROM unnest(ARRAY[a,b]) AS t(v) WHERE v IS NOT NULL ORDER BY v
+                LOOP PERFORM pg_advisory_xact_lock_shared(7210,k); END LOOP;
+                IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+                RETURN NEW;
+              END $f$''')
+            c.execute('CREATE TRIGGER meter_write49 BEFORE INSERT OR UPDATE OR DELETE ON meter_reading FOR EACH ROW EXECUTE FUNCTION lab_meter_writer49()')
+            c.execute('''CREATE FUNCTION lab_meter_final49() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $f$
+              DECLARE k int;
+              BEGIN
+                FOR k IN SELECT DISTINCT hashtext(m.meter_id||':'||daynum::text)
+                  FROM meter m LEFT JOIN node n ON n.node_id=m.node_id LEFT JOIN gpu g ON g.gpu_uuid=m.gpu_uuid
+                  LEFT JOIN node gn ON gn.node_id=g.node_id
+                  CROSS JOIN generate_series(NEW.period_start-date '2000-01-01',NEW.period_end-date '2000-01-01'-1) d(daynum)
+                  WHERE coalesce(m.rack_id,n.rack_id,gn.rack_id) IN (
+                    SELECT e.rack_id FROM deployment_energy e JOIN usage_interval u
+                      ON e.deployment_id=u.deployment_id AND e.ts_start=date_trunc('hour',u.ts_start)
+                    WHERE u.tenant_id=NEW.tenant_id AND u.ts_start>=NEW.period_start::timestamp AT TIME ZONE 'UTC'
+                    AND u.ts_start<NEW.period_end::timestamp AT TIME ZONE 'UTC')
+                  ORDER BY 1
+                LOOP
+                  IF NOT pg_try_advisory_xact_lock(7210,k) THEN RAISE EXCEPTION USING ERRCODE='Z7310',MESSAGE='meter busy'; END IF;
+                END LOOP;
+                RETURN NEW;
+              END $f$''')
+            c.execute('''CREATE TRIGGER aab_meter49 BEFORE UPDATE ON invoice FOR EACH ROW
+              WHEN (OLD.status='draft' AND NEW.status='final') EXECUTE FUNCTION lab_meter_final49()''')
+            counts49=[]
+            measurements50=[]
+            import math,statistics,threading
+            windows51=[]
+            runs52=[]
+            for route,offset in [('SQL',28),('CTM',32),('SQL',36),('CTM',40)]:
+                start=t+dt.timedelta(days=offset)
+                with db.transaction():
+                    for j,(tokens,energy) in enumerate([(100,100),(250,160)]):
+                        a=start+dt.timedelta(hours=j)
+                        b=a+dt.timedelta(hours=1)
+                        c.execute("INSERT INTO usage_interval(ts_start,ts_end,tenant_id,app_id,deployment_id,input_tokens,requests,source) VALUES (%s,%s,'t','a','d',%s,2,'gateway')",(a,b,tokens))
+                        c.execute("INSERT INTO deployment_energy(deployment_id,rack_id,ts_start,facility_kwh,useful_eot) VALUES ('d','r',%s,%s,20)",(a,energy))
+                        c.execute("INSERT INTO power_price(site_id,ts_start,ts_end,energy_per_kwh,grid_per_kwh,tax_per_kwh) VALUES ('s',%s,%s,0.15,0.03,0.02)",(a,b))
+                    for mid,hour,quality,amount in [('in44',-1,'measured',701),('in44',0,'measured',10),('in44',1,'measured',15),('in44',2,'estimated',4),('in44',23,'gap_filled',2),('in44',24,'measured',702),('out44',0,'measured',703)]:
+                        at=start+dt.timedelta(hours=hour)
+                        c.execute('INSERT INTO meter_reading(meter_id,ts_start,ts_end,quality,energy_kwh) VALUES(%s,%s,%s,%s,%s)',(mid,at,at+dt.timedelta(hours=1),quality,amount))
+                    multi=billing.generate(c,'t',start.date(),start.date()+dt.timedelta(days=1))['invoice_id']
+                initial=inspect40(multi)
+                check(initial['status']=='draft' and initial['transitions']==initial['snapshots']==0 and initial['finalized_at'] is None,'draft fixture')
+                early49=offset>=36
+                def finish49():
+                    if route=='CTM':billing.finalize(c,multi)
+                    else:
+                        c.execute("UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id=%s AND status='draft'",(multi,))
+                        check(c.rowcount==1,'SQL49')
+                def probe49(mid,at,op):
+                    try:
+                        with writer.transaction(force_rollback=True):
+                            writer.execute("SET LOCAL lock_timeout='300ms'")
+                            sql={'update':'UPDATE meter_reading SET energy_kwh=17 WHERE meter_id=%s AND ts_start=%s',
+                                 'delete':'DELETE FROM meter_reading WHERE meter_id=%s AND ts_start=%s',
+                                 'insert':"INSERT INTO meter_reading(meter_id,ts_start,ts_end,energy_kwh,quality) VALUES(%s,%s,%s,17,'measured')"}[op]
+                            pars=(mid,at,at+dt.timedelta(hours=1)) if op=='insert' else (mid,at)
+                            check(writer.execute(sql,pars).rowcount==1,'probe row')
+                        return 'allowed'
+                    except psycopg.errors.LockNotAvailable:return '55P03'
+                with writer.transaction(force_rollback=True):
+                    check(writer.execute("UPDATE meter_reading SET energy_kwh=17 WHERE meter_id='in44' AND ts_start=%s",(start,)).rowcount==1,'pending')
+                    try:
+                        with db.transaction(force_rollback=True):finish49()
+                    except psycopg.Error as exc:
+                        if exc.sqlstate!='Z7310':raise
+                    else:raise RuntimeError('pending writer missed')
+                check(inspect40(multi)==initial,'pending rollback')
+                def load51(case):
+                    mid='out44' if case=='outside' else 'in44'
+                    old=703 if mid=='out44' else 10
+                    ready=threading.Event()
+                    errors=[]
+                    def pump():
+                        times=[]
+                        while time.perf_counter()<end:
+                            tick=time.perf_counter()
+                            row=writer.execute('UPDATE meter_reading SET energy_kwh=energy_kwh+1 WHERE meter_id=%s AND ts_start=%s RETURNING energy_kwh',(mid,start)).fetchone()
+                            done=time.perf_counter()
+                            check(row and row['energy_kwh']==old+len(times)+1,'sequence51')
+                            times.append((done,1000*(done-tick)))
+                            ready.set()
+                        return times
+                    ok=busy=miss=0
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        begin=time.perf_counter()
+                        end=begin+2
+                        task=pool.submit(pump)
+                        if not ready.wait(1):
+                            task.result(timeout=6)
+                            raise RuntimeError('writer startup')
+                        if case!='idle':
+                            for n in range(16):
+                                due=begin+0.0625+n/8
+                                time.sleep(max(0,due-time.perf_counter()))
+                                if time.perf_counter()>=min(end,due+0.125):
+                                    miss+=1
+                                    continue
+                                try:
+                                    with db.transaction(force_rollback=True):
+                                        finish49()
+                                        c.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                                    ok+=1
+                                except psycopg.Error as exc:
+                                    if exc.sqlstate!='Z7310':raise
+                                    busy+=1
+                        times=task.result(timeout=7)
+                    with writer.transaction():
+                        check(writer.execute('UPDATE meter_reading SET energy_kwh=%s WHERE meter_id=%s AND ts_start=%s AND energy_kwh=%s',(old,mid,start,old+len(times))).rowcount==1,'reset51')
+                    check(inspect40(multi)==initial,'load rollback')
+                    vals=sorted(ms for done,ms in times if done<=end)
+                    check(vals and ok+busy+miss==(0 if case=='idle' else 16),'window51')
+                    tps=len(vals)/2
+                    p95=vals[math.ceil(.95*len(vals))-1]
+                    print('load51',route,offset,case,'writer_tps',tps,'p95_ms',round(p95,3),'max_ms',round(max(vals),3),'trial_ok',ok,'busy',busy,'missed',miss,'reset OK')
+                    windows51.append((case,tps,p95,ok,busy,miss))
+                if offset in (28,32):
+                    for case in ('idle','same','outside') if route=='SQL' else ('outside','same','idle'):
+                        load51(case)
+                def load52(case,block52):
+                    mid='out44' if case=='outside' else 'in44'
+                    old=703 if mid=='out44' else 10
+                    ready=threading.Event()
+                    lat=[]
+                    first_ok=recovered=failed=late=0
+                    def pump():
+                        times=[]
+                        while time.perf_counter()<end:
+                            tick=time.perf_counter()
+                            row=writer.execute('UPDATE meter_reading SET energy_kwh=energy_kwh+1 WHERE meter_id=%s AND ts_start=%s RETURNING energy_kwh',(mid,start)).fetchone()
+                            done=time.perf_counter()
+                            check(row and row['energy_kwh']==old+len(times)+1,'sequence51')
+                            times.append((done,1000*(done-tick)))
+                            ready.set()
+                        return times
+                    ok=busy=miss=0
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        begin=time.perf_counter()
+                        end=begin+5
+                        task=pool.submit(pump)
+                        if not ready.wait(1):
+                            task.result(timeout=6)
+                            raise RuntimeError('writer startup')
+                        if case!='idle':
+                            for n in range(40):
+                                due=begin+0.025+n/8
+                                time.sleep(max(0,due-time.perf_counter()))
+                                if time.perf_counter()>=min(end,due+0.125):
+                                    miss+=1
+                                    continue
+                                started=time.perf_counter()
+                                delays=(0,) if case=='single' else (0,.002,.004,.008,.016)
+                                for attempt,delay in enumerate(delays):
+                                    if delay:
+                                        if time.perf_counter()+delay>=min(end,due+.1):break
+                                        time.sleep(delay)
+                                        if time.perf_counter()>=min(end,due+.1):break
+                                    try:
+                                        with db.transaction(force_rollback=True):
+                                            finish49()
+                                            c.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                                    except psycopg.Error as exc:
+                                        if exc.sqlstate!='Z7310':raise
+                                        busy+=1
+                                        continue
+                                    ok+=1
+                                    if attempt:recovered+=1
+                                    else:first_ok+=1
+                                    break
+                                failed=n+1-miss-ok
+                                done52=time.perf_counter()
+                                late+=int(done52>end)
+                                lat.append((done52-started)*1000)
+                        times=task.result(timeout=7)
+                    with writer.transaction():
+                        check(writer.execute('UPDATE meter_reading SET energy_kwh=%s WHERE meter_id=%s AND ts_start=%s AND energy_kwh=%s',(old,mid,start,old+len(times))).rowcount==1,'reset51')
+                    check(inspect40(multi)==initial,'load rollback')
+                    vals=sorted(ms for done,ms in times if done<=end)
+                    check(vals and first_ok+recovered+failed+miss==40 and len(lat)==40-miss,'request accounting')
+                    def pct95(v):return round(sorted(v)[math.ceil(.95*len(v))-1],3) if v else None
+                    tps=len(vals)/5
+                    print('load52',route,block52,case,'writer_tps',tps,'writer_p95_ms',pct95(vals),'writer_max_ms',round(max(vals),3),'first',first_ok,'recovered',recovered,'failed',failed,'busy_attempts',busy,'missed',miss,'past_end',late,'request_p95_ms',pct95(lat),flush=True)
+                    runs52.append((case,tps,first_ok,recovered,failed,busy,miss,late,lat))
+                if offset in (28,32):
+                    for block52 in (1,2):
+                        order52=('single','retry') if (route=='SQL')==(block52==1) else ('retry','single')
+                        for case52 in order52:load52(case52,block52)
+                probes=[('in44',start,'update'),('in44',start,'delete'),('in44',start+dt.timedelta(hours=5),'insert')]
+                def write50(mid,at):
+                    with writer.transaction():
+                        writer.execute("SET LOCAL lock_timeout='3s'")
+                        begin=time.perf_counter()
+                        row=writer.execute('UPDATE meter_reading SET energy_kwh=energy_kwh+1 WHERE meter_id=%s AND ts_start=%s RETURNING energy_kwh',(mid,at)).fetchone()
+                        check(row is not None,'missing reading')
+                    return row['energy_kwh'],(time.perf_counter()-begin)*1000
+                def reset50(mid,at,old):
+                    with writer.transaction():
+                        check(writer.execute('UPDATE meter_reading SET energy_kwh=%s WHERE meter_id=%s AND ts_start=%s AND energy_kwh=%s',(old,mid,at,old+1)).rowcount==1,'reset50')
+                with ThreadPoolExecutor(max_workers=1) as pool50:
+                    for case50,mid50,at50,old50,delay50 in [
+                        ('idle','in44',start,10,None),
+                        ('other_rack','out44',start,703,None),
+                        ('next_day','in44',start+dt.timedelta(days=1),702,None),
+                        ('same_short','in44',start,10,50),
+                        ('same_long','in44',start,10,250)]:
+                        verified=False
+                        release50=None
+                        with db.transaction(force_rollback=True):
+                            if case50!='idle':
+                                finish49()
+                                if early49:c.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                            future50=pool50.submit(write50,mid50,at50)
+                            if delay50 is None:
+                                future50.result(timeout=5)
+                            else:
+                                deadline=time.monotonic()+2
+                                while time.monotonic()<deadline and not future50.done():
+                                    c.execute('''SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s)) AND EXISTS
+                                      (SELECT FROM pg_locks WHERE pid=%s AND locktype='advisory' AND classid=7210 AND NOT granted) AS ok''',(second,second))
+                                    if c.fetchone()['ok']:
+                                        verified=True
+                                        break
+                                    time.sleep(0.005)
+                                check(verified,'no verified 7210 wait')
+                                time.sleep(delay50/1000)
+                                check(not future50.done(),'writer finished before release')
+                                release50=time.perf_counter()
+                        val50,ms50=future50.result(timeout=5)
+                        tail50=None if release50 is None else round((time.perf_counter()-release50)*1000,2)
+                        check(val50==old50+1,'write count')
+                        c.execute('SELECT energy_kwh FROM meter_reading WHERE meter_id=%s AND ts_start=%s',(mid50,at50))
+                        check(c.fetchone()['energy_kwh']==val50,'commit not visible')
+                        reset50(mid50,at50,old50)
+                        check(inspect40(multi)==initial,'trial state')
+                        measurements50.append((case50,verified))
+                        print('meter50',route,'early' if early49 else 'deferred',case50,'wait7210',verified,'hold_ms',delay50,'write_commit_ms',round(ms50,2),'from_rollback_start_ms',tail50,'reset OK')
+                with db.transaction():
+                    finish49()
+                    if early49:c.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                    check(all(probe49(*p)=='55P03' for p in probes),'writer bypass')
+                    check(probe49('out44',start,'update')=='allowed','other rack')
+                    check(probe49('in44',start+dt.timedelta(days=1),'update')=='allowed','other day')
+                    check(inspect40(multi)==initial,'visibility')
+                obs=inspect40(multi)
+                check(obs['status']=='final' and obs['total']==initial['total'] and obs['transitions']==obs['snapshots']==1,'commit49')
+                row=writer.execute('SELECT payload,digest FROM lab_trace_snapshot WHERE inv=%s',(multi,)).fetchone()
+                check(hashlib.sha256(row['payload'].encode()).hexdigest()==row['digest'],'digest49')
+                with writer.cursor() as cur49:
+                    check(groups44(json.loads(row['payload']))==groups44(billing.trace(cur49,multi))==expected44(25),'meter mismatch49')
+                check(all(probe49(*p)=='allowed' for p in probes),'release49')
+                counts49.append((route,early49))
+                print('meter49',route,'early' if early49 else 'deferred','pending Z7310 | 3 blocked | 2 outside OK | committed 25 live 25 | 3 released')
+            check(len(runs52)==8,'paired windows')
+            for label52 in ('single','retry'):
+                batch=[r for r in runs52 if r[0]==label52]
+                totals=[sum(r[j] for r in batch) for j in range(2,8)]
+                all52=sorted(v for r in batch for v in r[8])
+                check(sum(totals[:3])+totals[4]==160,'planned52')
+                print('summary52',label52,'median_writer_tps',statistics.median(r[1] for r in batch),'first_recovered_failed_busy_missed_past_end',totals,'started_p95_ms',round(all52[math.ceil(.95*len(all52))-1],3) if all52 else None)
+            check(len(windows51)==6,'windows51')
+            for label in ('idle','same','outside'):
+                group=[x for x in windows51 if x[0]==label]
+                print('summary51',label,'median_tps',statistics.median(x[1] for x in group),'trial_ok_busy_missed',[sum(x[j] for x in group) for j in (3,4,5)])
+            check(len(measurements50)==20 and sum(v for _,v in measurements50)==8,'writer coverage')
+            check(len(set(counts49))==4,'coverage49')
+            check(first!=second and first==db.info.backend_pid and second==writer.info.backend_pid,'session mismatch')
+            c.execute("SELECT count(*) AS n FROM pg_locks WHERE pid IN (%s,%s) AND locktype='advisory'",(first,second))
+            remaining=c.fetchone()['n']
+            print('Final advisory lock check | sessions',first,second,'remaining',remaining)
+            check(remaining==0,'locks remain')
+print('END HA-07.1z52 | 320 scheduled paired requests | review summary52 | 20 single-attempt writer commits | 8 verified waits | 12 controls | 4 protected commits | 12 blocked | 8 outside | 12 released | baseline 2 early-check commits | baseline 14 accepted | guard 14 blocked | 2 headers and meter groups checked | 4 source changes | usage and energy checked | 4 multi commit holds | 2 multi commits | 24 trigger checks | 8 allowed | 16 blocked | 12 standalone comparisons | 10 baseline allowed | 10 guarded blocked | 2 valid controls | 4 commit holds | 2 positive controls | 12 snapshot trials | original intact | direct SQL concurrent gaps',len(gaps),'| 2 automatic rollbacks | 2 automatic commits | 11 finals total | temporary DB only')
+"""
+server="""set -eu
+export PGDATA=/tmp/ctmdata
+initdb -D "$PGDATA" -A trust --locale=C -E UTF8 >/dev/null
+pg_ctl -D "$PGDATA" -o "-k /tmp -h 127.0.0.1" -l /tmp/pglog -w start >/dev/null
+psql -h /tmp -d postgres -Xq -v ON_ERROR_STOP=1 -c 'CREATE ROLE labuser LOGIN NOSUPERUSER NOBYPASSRLS; CREATE SCHEMA ctm_check AUTHORIZATION labuser;'
+touch /tmp/ctmready
+sleep 240
+"""
+client=name+'-client'
+cid=call('run','--rm','-d','--network','none','--name',name,'--user','postgres','--entrypoint','sh',pg,'-c',server)
+print('Temporary DB',name,flush=True)
+try:
+    for i in range(45):
+        if subprocess.run(docker+['exec',cid,'test','-f','/tmp/ctmready'],timeout=10).returncode==0: break
+        if call('inspect',cid,'--format','{{.State.Running}}')!='true': raise SystemExit('DB stopped')
+        time.sleep(1)
+    else: raise SystemExit('DB timeout')
+    bootstrap="import sys,json;exec(compile(json.loads(sys.stdin.readline()),'ctm_lab.py','exec'))"
+    cmd=docker+['run','--rm','-i','--name',client,'--network','container:'+cid,'--entrypoint','python',app,'-I','-B','-u','-c',bootstrap]
+    length=len(subprocess.list2cmdline(cmd).encode('utf-16-le'))//2
+    print('Client command UTF16 units',length,'| program via stdin',flush=True)
+    if length>=30000: raise SystemExit('Client command too long')
+    packet=(json.dumps(program)+'\n'+json.dumps([files,migration,digest])).encode('ascii')
+    try:
+        r=subprocess.run(cmd,input=packet,timeout=180)
+        if r.returncode: raise SystemExit('Review runner')
+    except subprocess.TimeoutExpired:
+        call('rm','-f',client)
+        raise
+finally:
+    print('Removed temporary DB',call('rm','-f',cid))
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1z52' }
+}

@@ -1,0 +1,179 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+import ast, subprocess, re
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*a):
+    return subprocess.check_output(['git',*a]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('HEAD changed')
+paths=git('ls-tree','-r','--name-only',rev,'db/migrations').splitlines()
+paths=[p for p in paths if p.endswith('.sql')]
+if paths!=['db/migrations/0001_schema_v1_3.sql','db/migrations/0002_application.sql']:
+    raise SystemExit('Review migrations: '+str(paths))
+print('HA-07.1l | '+rev,flush=True)
+sql="""BEGIN;
+CREATE ROLE labuser NOSUPERUSER NOBYPASSRLS;
+CREATE SCHEMA lab AUTHORIZATION labuser;
+SET LOCAL ROLE labuser;
+SET LOCAL search_path=lab;
+SET LOCAL ctm.role='system';
+SET LOCAL ctm.actor='migration';
+"""
+import hashlib
+for path in paths:
+    raw=subprocess.check_output(['git','cat-file','blob',rev+':'+path])
+    print(path,hashlib.sha256(raw).hexdigest())
+    sql+=raw.decode('utf-8-sig')+"\n"
+sql+="""
+SET LOCAL ctm.actor='test';
+SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user;
+INSERT INTO tenant(tenant_id,name) VALUES ('t','Lab');
+INSERT INTO invoice(invoice_id,tenant_id,period_start,period_end,status,total)
+VALUES ('F','t','2026-01-01','2026-01-02','draft',1),('D','t','2026-01-02','2026-01-03','draft',1);
+INSERT INTO invoice_line(invoice_id,line_no,amount) VALUES ('F',1,1),('D',3,1);
+CREATE FUNCTION lab.check_line_parents() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE src text; dst text; parent record; seen int:=0;
+BEGIN
+ IF TG_OP <> 'INSERT' THEN src:=OLD.invoice_id; END IF;
+ IF TG_OP <> 'DELETE' THEN dst:=NEW.invoice_id; END IF;
+ FOR parent IN SELECT invoice_id,status FROM lab.invoice
+    WHERE invoice_id IN (src,dst) ORDER BY invoice_id FOR UPDATE LOOP
+   seen:=seen+1;
+   IF parent.status='final' THEN
+     RAISE EXCEPTION 'invoice % is final and its lines cannot be changed',parent.invoice_id;
+   END IF;
+   IF parent.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION 'unexpected status'; END IF;
+ END LOOP;
+ IF seen <> (CASE WHEN src IS NOT NULL AND dst IS NOT NULL AND src<>dst THEN 2 ELSE 1 END)
+ THEN RAISE EXCEPTION 'missing or invisible invoice'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER invoice_line_guard ON lab.invoice_line;
+CREATE TRIGGER invoice_line_guard BEFORE INSERT OR UPDATE OR DELETE ON lab.invoice_line
+FOR EACH ROW EXECUTE FUNCTION lab.check_line_parents();
+CREATE FUNCTION lab.check_final_sum() RETURNS trigger LANGUAGE plpgsql VOLATILE AS $sum$
+DECLARE actual numeric; n bigint; priced bigint;
+BEGIN
+ SELECT sum(amount),count(*),count(amount) INTO actual,n,priced
+ FROM lab.invoice_line WHERE invoice_id=NEW.invoice_id;
+ IF n=0 OR priced<>n OR NEW.total IS NULL THEN
+   RAISE EXCEPTION USING ERRCODE='Z7102', MESSAGE='incomplete invoice';
+ END IF;
+ IF NEW.total IS DISTINCT FROM actual THEN
+   RAISE EXCEPTION USING ERRCODE='Z7101', MESSAGE='invoice total mismatch';
+ END IF;
+ RETURN NEW;
+END $sum$;
+CREATE TRIGGER check_final_sum BEFORE UPDATE ON lab.invoice
+FOR EACH ROW WHEN (NEW.status='final' AND OLD.status IS DISTINCT FROM 'final')
+EXECUTE FUNCTION lab.check_final_sum();
+COMMIT;
+"""
+docker=['docker','--context','desktop-linux']
+image=subprocess.check_output(docker+['image','inspect','postgres:16-alpine','--format','{{.Id}}'],text=True).strip()
+print('Image='+image,flush=True)
+shell="""set -eu
+export PGDATA=/tmp/ctmdata
+initdb -D "$PGDATA" -A trust --locale=C >/dev/null
+pg_ctl -D "$PGDATA" -o "-k /tmp -c listen_addresses=" -l /tmp/pglog -w start >/dev/null || { cat /tmp/pglog >&2; exit 1; }
+psql -h /tmp -d postgres -XAtq -v ON_ERROR_STOP=1 -c 'SHOW server_version'
+run_sql() { psql -h /tmp -d postgres -XAtq -v ON_ERROR_STOP=1; }
+run_sql <<'CTM_SETUP'
+"""+sql+"""
+CTM_SETUP
+"""
+prefix="""BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL ROLE labuser;
+SET LOCAL search_path=lab;
+SET LOCAL ctm.role='system';
+SET LOCAL ctm.actor='test';
+SET LOCAL statement_timeout='15s';
+"""
+for name,first in [('final_first',True),('line_first',False)]:
+    key='F' if first else 'D'
+    finalize=f"UPDATE invoice SET status='final', finalized_at=now() WHERE invoice_id='{key}' AND status='draft';"
+    add=f"INSERT INTO invoice_line(invoice_id,line_no,amount) VALUES ('{key}',2,1);"
+    one,two=(finalize,add) if first else (add,finalize)
+    if first:
+        two="""DO $b$ BEGIN
+        """+two+"""
+        RAISE EXCEPTION 'unexpected insert';
+        EXCEPTION WHEN raise_exception THEN
+          IF SQLERRM NOT LIKE 'invoice F is final%' THEN RAISE; END IF;
+        END $b$;
+        SELECT 'final_first|insert_blocked';"""
+    else:
+        two="""DO $b$ BEGIN
+        """+two+"""
+        RAISE EXCEPTION 'inconsistent draft was not rejected';
+        EXCEPTION WHEN SQLSTATE 'Z7101' THEN
+          IF SQLERRM <> 'invoice total mismatch' THEN RAISE; END IF;
+        END $b$;
+        SELECT 'line_first|mismatch_blocked';"""
+    shell+="run_sql <<'CTM_A' &\n"+prefix+one+r"""
+\! touch /tmp/ctm-ready
+DO $wait$ BEGIN
+ FOR n IN 1..400 LOOP
+   IF EXISTS (SELECT FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid))) THEN
+     RETURN;
+   END IF;
+   PERFORM pg_sleep(0.02);
+ END LOOP;
+ RAISE EXCEPTION 'No real lock wait detected';
+END $wait$;
+COMMIT;
+SELECT '"""+name+"""|lock_observed';
+CTM_A
+ap=$!
+n=0
+while [ ! -f /tmp/ctm-ready ]; do
+ n=$((n+1))
+ [ "$n" -lt 200 ] || exit 4
+ sleep 0.02
+done
+rm /tmp/ctm-ready
+run_sql <<'CTM_B'
+"""+prefix+two+f"""
+COMMIT;
+CTM_B
+wait "$ap"
+run_sql <<'CTM_CHECK'
+{prefix}
+SELECT '{name}',i.status,i.total,sum(l.amount),count(*)
+FROM invoice i JOIN invoice_line l USING(invoice_id)
+WHERE i.invoice_id='{key}' GROUP BY i.status,i.total;
+COMMIT;
+CTM_CHECK
+"""
+shell+="run_sql <<'CTM_REPAIR'\n"+prefix+"""
+UPDATE invoice SET total=2 WHERE invoice_id='D' AND status='draft' AND finalized_at IS NULL;
+UPDATE invoice SET status='final',finalized_at=now() WHERE invoice_id='D' AND status='draft';
+COMMIT;
+"""+prefix+"""
+SELECT 'corrected',i.status,i.total,sum(l.amount),count(*)
+FROM invoice i JOIN invoice_line l USING(invoice_id)
+WHERE i.invoice_id='D' AND i.finalized_at IS NOT NULL GROUP BY i.status,i.total;
+DO $c$ BEGIN
+ UPDATE invoice_line SET amount=9 WHERE invoice_id='D' AND line_no=2;
+ RAISE EXCEPTION 'unexpected edit';
+ EXCEPTION WHEN raise_exception THEN
+ IF SQLERRM NOT LIKE 'invoice D is final%' THEN RAISE; END IF;
+END $c$;
+SELECT 'corrected|edit_blocked';
+COMMIT;
+CTM_REPAIR
+"""
+shell+='pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null\n'
+r=subprocess.run(docker+['run','--rm','-i','--network','none','--user','postgres','--entrypoint','sh',image,'-s'],input=shell.encode(),stdout=subprocess.PIPE,timeout=120)
+lines=r.stdout.decode().splitlines()
+print(*lines,sep='\n')
+required=['labuser|f|f','final_first|lock_observed','final_first|insert_blocked','final_first|final|1.00|1.00|1','line_first|lock_observed']
+required+=['line_first|mismatch_blocked','line_first|draft|1.00|2.00|2','corrected|final|2.00|2.00|2','corrected|edit_blocked']
+if r.returncode or not lines or not lines[0].startswith('16.') or not all(lines.count(x)==1 for x in required):
+    raise SystemExit('Review HA-07.1l')
+print('PASS HA-07.1l | both locks | mismatch blocked | corrected draft finalized | edit blocked')
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1l' }
+}

@@ -1,0 +1,222 @@
+& {
+    Write-Host 'HA-05.4 | LAB ONLY | IMMEDIATE STOP ctm-pg-2'
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','-n','ctm-db-lab')
+    $ids = @('f72b817d626b46fab933aed221886bd8','89e3161c41d24bc093b463c1e21806b0','235e5be57265430c8a6b16c283a9f9ea')
+    function Get-CtmLabObject([string]$kind,[string]$name) {
+        $raw = & kubectl @k get $kind $name -o json
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read $kind $name" }
+        return ($raw | ConvertFrom-Json)
+    }
+    function Read-CtmLabSql([string]$pod,[string]$sql) {
+        $rows = & kubectl @k exec $pod -c postgres -- psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0) { throw "SQL check failed on $pod" }
+        return $rows
+    }
+    function Get-CtmWriter {
+    $slices = kubectl @k get endpointslices.discovery.k8s.io -l kubernetes.io/service-name=ctm-pg-rw -o json
+    if ($LASTEXITCODE -ne 0) { throw 'EndpointSlice query failed' }
+    $rw = @(($slices | ConvertFrom-Json).items | ForEach-Object { $_.endpoints } | Where-Object { $_.conditions.ready -eq $true } | ForEach-Object { $_.targetRef.name } | Sort-Object -Unique)
+        return ($rw -join ',')
+    }
+    function Test-CtmRoles([string]$leader,[string]$peers) {
+    $cl = Get-CtmLabObject 'clusters.postgresql.cnpg.io' 'ctm-pg'
+    if ($cl.status.currentPrimary -ne $leader -or $cl.status.targetPrimary -ne $leader -or $cl.status.readyInstances -ne 3 -or $cl.spec.instances -ne 3) { throw 'Check cluster roles and readiness' }
+    $nodes = @()
+    foreach ($p in 'ctm-pg-1','ctm-pg-2','ctm-pg-3') {
+        $pod = Get-CtmLabObject pod $p
+        $ready = $pod.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }
+        $role = if ($p -eq $leader) { 'primary' } else { 'replica' }
+        Write-Host "$p $($pod.spec.nodeName) UID=$($pod.metadata.uid)"
+        if (!$ready -or $pod.metadata.deletionTimestamp -or $pod.metadata.labels.'cnpg.io/cluster' -ne 'ctm-pg' -or $pod.metadata.labels.'cnpg.io/instanceRole' -ne $role) { throw "Check pod $p" }
+        $nodes += $pod.spec.nodeName
+        $sqlRole = Read-CtmLabSql $p "SELECT CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END;"
+        if ($sqlRole -ne $role) { throw "Unexpected SQL role: $p" }
+        foreach ($id in $ids) {
+            $value = @(Read-CtmLabSql $p "SELECT marker FROM ha_probe_${id}.probe;")
+            if ($value.Count -ne 1 -or $value[0] -cne $id) { throw "Check marker $id on $p" }
+        }
+        Write-Host "$role markers=3/3"
+    }
+    if (@($nodes | Sort-Object -Unique).Count -ne 3) { throw 'Worker placement changed' }
+    $streams = @(Read-CtmLabSql $leader "SELECT application_name FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' ORDER BY application_name;")
+    if (($streams -join ',') -ne $peers) { throw 'Check quorum' }
+    Write-Host "Streaming quorum: $peers"
+    $writer = Get-CtmWriter
+    Write-Host "ctm-pg-rw -> $writer"
+    if ($writer -ne $leader) { throw 'Check write service' }
+    }
+    $folder = Join-Path $env:LOCALAPPDATA 'CTM-Lab\Backups\70b901ba51664040a4971a0f5ab72b8e'
+    $archive = Join-Path $folder 'markers.dump'
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'BBEA19769220FCCF760F06446D275953F35192373499664517792FA6F1EFD2B5') { throw 'Check archive' }
+    $lock = Join-Path $folder 'HA-05-4-attempt.txt'
+    if (Test-Path -LiteralPath $lock) { throw 'Already attempted. Inspect cluster.' }
+    Test-CtmRoles 'ctm-pg-2' 'ctm-pg-1,ctm-pg-3'
+    $op = & kubectl --context docker-desktop -n cnpg-system get deployment cnpg-cloudnative-pg -o jsonpath='{.status.availableReplicas}'
+    if ($LASTEXITCODE -ne 0 -or $op -ne '1') { throw 'Check operator' }
+    $pod = Get-CtmLabObject pod ctm-pg-2
+    if ($pod.metadata.uid -ne '7adadb12-3aaa-4257-9801-6ed81fcfaf36' -or $pod.spec.nodeName -ne 'desktop-worker2') { throw 'Target changed' }
+    $lease = Get-CtmLabObject leases.coordination.k8s.io ctm-pg
+    if ($lease.spec.holderIdentity -ne 'ctm-pg-2') { throw 'Lease changed' }
+    $dataPath = Read-CtmLabSql 'ctm-pg-2' 'SHOW data_directory;'
+    if ($dataPath -notmatch '^/var/lib/postgresql/data(/pgdata)?$') { throw "Check PGDATA: $dataPath" }
+    & kubectl @k exec ctm-pg-2 -c postgres -- pg_ctl status -D $dataPath
+    if ($LASTEXITCODE -ne 0) { throw 'Check pg_ctl. No stop.' }
+    $start = Read-CtmLabSql 'ctm-pg-2' 'SELECT extract(epoch from pg_postmaster_start_time());'
+    $check = Read-CtmLabSql 'ctm-pg-2' "SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery() AND (SELECT count(*) FROM pg_stat_replication WHERE application_name IN ('ctm-pg-1','ctm-pg-3') AND state='streaming' AND sync_state='quorum' AND replay_lsn=pg_current_wal_lsn())=2;"
+    if ($check -ne '7719903963431231519') { throw 'Check system ID, primary or replay gap. No stop.' }
+    $ip = kubectl @k get pod ctm-pg-2 -o jsonpath='{.status.podIP}'
+    if ($LASTEXITCODE -ne 0 -or $ip -notmatch '^[0-9.]+$') { throw 'Check primary IP' }
+    $tag = [guid]::NewGuid().ToString('N')
+    $name = "ha05f-$tag"
+    $schema = "ha05f_$tag"
+    Write-Host "Pod=$name Schema=$schema ExpectedPrimaryIP=$ip"
+    $script = @'
+set -eu
+cd /tmp
+psql --version
+check=$(psql -XAtq -v ON_ERROR_STOP=1 -c "SELECT current_database(), current_user, host(inet_server_addr()), pg_is_in_recovery(), current_setting('synchronous_commit'), ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();")
+echo "DB|user|server|recovery|sync_commit|TLS: $check"
+test "$check" = "ctm|ctm|__IP__|f|on|t"
+command -v timeout
+export PGAPPNAME='__SCHEMA__'
+psql -X -v ON_ERROR_STOP=1 -c "CREATE SCHEMA __SCHEMA__; CREATE TABLE __SCHEMA__.probe(id int PRIMARY KEY CHECK(id BETWEEN 1 AND 500), source_ip inet DEFAULT inet_server_addr());"
+i=1
+while [ "$i" -le 500 ]; do
+  read -r t rest </proc/uptime
+  rc=0
+  result=$(timeout -s KILL 4 psql -XAtq -v ON_ERROR_STOP=1 -c "INSERT INTO __SCHEMA__.probe(id) VALUES ($i) RETURNING host(source_ip);" 2>/tmp/error) || rc=$?
+  read -r end rest </proc/uptime
+  if [ "$rc" = 0 ] && [ -n "$result" ]; then
+    echo "ACK $i $t $end $result"
+  else
+    echo "UNKNOWN $i $t $end $rc"
+  fi
+  i=$((i+1))
+  sleep 0.1
+done
+'@
+    $script = $script.Replace('__SCHEMA__',$schema).Replace('__IP__',$ip).Replace("`r",'')
+    $envList = @(
+        @{name='PGHOST';value='ctm-pg-rw'}
+        @{name='PGDATABASE';value='ctm'}
+        @{name='PGSSLMODE';value='require'}
+        @{name='PGCONNECT_TIMEOUT';value='5'}
+        @{name='PGOPTIONS';value='-c statement_timeout=5000 -c synchronous_commit=on'}
+        @{name='PGUSER';valueFrom=@{secretKeyRef=@{name='ctm-pg-app';key='username'}}}
+        @{name='PGPASSWORD';valueFrom=@{secretKeyRef=@{name='ctm-pg-app';key='password'}}}
+    )
+    $spec = @{
+        apiVersion='v1';kind='Pod';metadata=@{name=$name}
+        spec=@{
+            nodeSelector=@{'kubernetes.io/hostname'='desktop-worker3'}
+            automountServiceAccountToken=$false;restartPolicy='Never';activeDeadlineSeconds=180
+            containers=@(@{name='probe';image='postgres:16-alpine';command=@('/bin/sh','-c',$script);env=$envList
+                securityContext=@{runAsUser=70;runAsNonRoot=$true;allowPrivilegeEscalation=$false;capabilities=@{drop=@('ALL')};seccompProfile=@{type='RuntimeDefault'}}
+            })
+        }
+    }
+    $spec | ConvertTo-Json -Depth 15 -Compress | kubectl @k create -f -
+    if ($LASTEXITCODE -ne 0) { throw 'Pod creation failed' }
+    $ready = $false
+    for ($i=0; $i -lt 45; $i++) {
+        Start-Sleep -Seconds 1
+        $client = Get-CtmLabObject pod $name
+        if ($client.status.phase -in @('Failed','Succeeded')) { kubectl @k logs $name --tail=10; throw 'Client ended. No stop.' }
+        if ($client.status.phase -ne 'Running') { continue }
+        $log = @(kubectl @k logs $name)
+        if ($LASTEXITCODE -ne 0 -or ($log -match '^UNKNOWN ')) { throw 'Check client. No stop.' }
+        if (@($log -match '^ACK ').Count -ge 60) { $ready=$true; break }
+    }
+    if (!$ready -or (Get-CtmLabObject pod ctm-pg-2).metadata.uid -ne $pod.metadata.uid -or (Get-CtmLabObject lease ctm-pg).spec.holderIdentity -ne 'ctm-pg-2') { throw 'No stop. Review client or target.' }
+    $verify = Read-CtmLabSql ctm-pg-2 "SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery() AND (SELECT count(*) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum')=2;"
+    if ($verify -ne '7719903963431231519') { throw 'No stop. State changed.' }
+    Write-Host "Last sampled ACK before stop: $($log[-1])"
+    $guard = [IO.File]::Open($lock,[IO.FileMode]::CreateNew)
+    $guard.Dispose()
+    Write-Host "STOP REQUEST $(Get-Date -Format o) | Do not repeat"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    & kubectl @k exec ctm-pg-2 -c postgres -- pg_ctl stop -D $dataPath -m immediate -W
+    Write-Host "pg_ctl exec exit=$LASTEXITCODE"
+    $previous = ''
+    $done = $false
+    $stable = 0
+    while ($timer.Elapsed.TotalSeconds -lt 300) {
+        $state = Get-CtmLabObject clusters.postgresql.cnpg.io ctm-pg
+        $leaderNow = $state.status.currentPrimary
+        $rwNow = Get-CtmWriter
+        $line = "Primary=$leaderNow Target=$($state.status.targetPrimary) RW=$rwNow Ready=$($state.status.readyInstances)"
+        if ($line -ne $previous) { Write-Host "$($timer.Elapsed.TotalSeconds) s $line"; $previous = $line }
+        if ($leaderNow -in @('ctm-pg-1','ctm-pg-2','ctm-pg-3') -and $rwNow -eq $leaderNow -and $state.status.targetPrimary -eq $leaderNow -and $state.status.readyInstances -eq 3 -and $timer.Elapsed.TotalSeconds -gt 5) {
+            $peers = (@('ctm-pg-1','ctm-pg-2','ctm-pg-3') | Where-Object { $_ -ne $leaderNow }) -join ','
+            try {
+                $active = @(Read-CtmLabSql $leaderNow "SELECT application_name FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' ORDER BY 1;")
+                $now = Read-CtmLabSql $leaderNow 'SELECT extract(epoch from pg_postmaster_start_time());'
+                if (($active -join ',') -eq $peers -and ($leaderNow -ne 'ctm-pg-2' -or ($now -and $now -ne $start))) { $stable++ } else { $stable=0 }
+            } catch { $stable=0 }
+            if ($stable -ge 2) { $done=$true; break }
+        } else { $stable=0 }
+        Start-Sleep -Seconds 1
+    }
+    if (!$done) { throw 'No confirmed recovery within observation window. Inspect status; do not retry.' }
+    Write-Host "StableObservedSeconds=$($timer.Elapsed.TotalSeconds)"
+    Test-CtmRoles $leaderNow $peers
+    $lease = Get-CtmLabObject leases.coordination.k8s.io ctm-pg
+    if ($lease.spec.holderIdentity -ne $leaderNow) { throw 'Review lease' }
+    Write-Host "Waiting for measurement pod $name"
+    for ($i=0; $i -lt 100; $i++) {
+        $client = Get-CtmLabObject pod $name
+        if ($client.status.phase -in @('Failed','Succeeded')) { break }
+        Start-Sleep -Seconds 2
+    }
+    $lines = @(kubectl @k logs $name)
+    if ($LASTEXITCODE -ne 0) { throw 'Check logs' }
+    $path = Join-Path $folder "$name.log"
+    $lines | Set-Content -LiteralPath $path -Encoding ASCII
+    Write-Host "Log=$path"
+    $samples = @($lines -match '^(ACK|UNKNOWN) ')
+    if ($samples.Count -ne 500 -or $client.status.phase -ne 'Succeeded') { throw 'Incomplete run. Do not repeat stop.' }
+    $before = 0
+    $afterCount = 0
+    $lastOld = 0
+    $firstNew = 0
+    $acks = @()
+    $unconfirmed = @()
+    $newIP = (Get-CtmLabObject pod $leaderNow).status.podIP
+    for ($i=0; $i -lt 500; $i++) {
+        $parts = $samples[$i] -split ' '
+        $num = $i+1
+        if ([int]$parts[1] -ne $num) { throw 'Invalid log order' }
+        if ($parts[0] -eq 'UNKNOWN') { $unconfirmed += $num; continue }
+        $acks += $num
+        $t = [double]::Parse($parts[3],[Globalization.CultureInfo]::InvariantCulture)
+        if ($parts[4] -eq $ip) {
+            if ($firstNew) { throw 'Old primary observed again' }
+            $lastOld=$t; $before++
+        } elseif ($parts[4] -eq $newIP) {
+            if (!$firstNew) { $firstNew=$t }
+            $afterCount++
+        } else { throw 'Unexpected server IP' }
+    }
+    Write-Host "ACK old=$before new=$afterCount UNKNOWN=$($unconfirmed.Count)"
+    if (!$lastOld -or !$firstNew -or $leaderNow -eq 'ctm-pg-2') { throw 'No confirmed change under load' }
+    Write-Host "Last old ACK to first new ACK (seconds): $([math]::Round($firstNew-$lastOld,2))"
+    $reference = ''
+    foreach ($p in @($leaderNow)+$peers.Split(',')) {
+        for ($i=0; $i -lt 15; $i++) {
+            $db = @(Read-CtmLabSql $p "SELECT id FROM $schema.probe ORDER BY id;")
+            if ($p -eq $leaderNow -or ($db -join ',') -eq $reference) { break }
+            Start-Sleep -Seconds 1
+        }
+        if ($p -eq $leaderNow) { $reference = $db -join ',' }
+        if (($db -join ',') -ne $reference) { throw "Different IDs on $p" }
+        Write-Host "$p rows=$($db.Count)"
+    }
+    $missing = @($acks | Where-Object { $db -notcontains "$_" })
+    $present = @($unconfirmed | Where-Object { $db -contains "$_" })
+    Write-Host "Missing ACK IDs: $($missing -join ',')"
+    Write-Host "UNKNOWN found in DB: $($present.Count) IDs=$($present -join ',')"
+    Write-Host "UNKNOWN absent: $($unconfirmed.Count-$present.Count)"
+    if ($missing.Count) { throw 'Confirmed IDs missing' }
+    Write-Host 'PASS HA-05.4 | all acknowledged IDs present on three instances' -ForegroundColor Green
+}

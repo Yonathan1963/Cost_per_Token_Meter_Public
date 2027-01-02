@@ -1,0 +1,35 @@
+{{/* Schema migrations run before every upgrade (expand step). The API stays
+     "not ready" until the schema version it needs is present. */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "ctm.fullname" . }}-migrate-{{ .Release.Revision }}
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 20               # on first install the database may still be starting
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {{- include "ctm.selector" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      {{- include "ctm.podCommon" . | nindent 6 }}
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: {{ include "ctm.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate"]
+          env: {{- include "ctm.dbEnv" (dict "ctx" . "direct" true) | nindent 12 }}
+            {{- if .Values.database.separateAccounts }}
+            - name: CTM_DB_ACCOUNTS_REQUIRED     # stop before any pod uses an account that does not exist
+              value: "true"
+            {{- end }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]

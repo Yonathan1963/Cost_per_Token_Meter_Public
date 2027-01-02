@@ -1,0 +1,51 @@
+-- CTM 0003 preview. Apply in a transaction with the CTM schema first.
+CREATE FUNCTION ctm_check_line_parents() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $guard$
+DECLARE src text; dst text; parent record; seen int:=0;
+BEGIN
+ IF TG_OP <> 'INSERT' THEN src:=OLD.invoice_id; END IF;
+ IF TG_OP <> 'DELETE' THEN dst:=NEW.invoice_id; END IF;
+ FOR parent IN SELECT invoice_id,status FROM invoice
+    WHERE invoice_id IN (src,dst) ORDER BY invoice_id FOR UPDATE LOOP
+   seen:=seen+1;
+   IF parent.status='final' THEN
+     RAISE EXCEPTION 'invoice % is final and its lines cannot be changed',parent.invoice_id;
+   END IF;
+   IF parent.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION 'unexpected status'; END IF;
+ END LOOP;
+ IF seen <> (CASE WHEN src IS NOT NULL AND dst IS NOT NULL AND src<>dst THEN 2 ELSE 1 END)
+ THEN RAISE EXCEPTION 'missing or invisible invoice'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER invoice_line_guard ON invoice_line;
+CREATE TRIGGER invoice_line_guard BEFORE INSERT OR UPDATE OR DELETE ON invoice_line
+FOR EACH ROW EXECUTE FUNCTION ctm_check_line_parents();
+CREATE FUNCTION ctm_check_final_sum() RETURNS trigger LANGUAGE plpgsql VOLATILE SET search_path FROM CURRENT AS $sum$
+DECLARE actual numeric; n bigint; priced bigint;
+BEGIN
+ SELECT sum(amount),count(*),count(amount) INTO actual,n,priced
+ FROM invoice_line WHERE invoice_id=NEW.invoice_id;
+ IF n=0 OR priced<>n OR NEW.total IS NULL THEN
+   RAISE EXCEPTION USING ERRCODE='Z7102', MESSAGE='incomplete invoice';
+ END IF;
+ IF NEW.total IS DISTINCT FROM actual THEN
+   RAISE EXCEPTION USING ERRCODE='Z7101', MESSAGE='invoice total mismatch';
+ END IF;
+ RETURN NEW;
+END $sum$;
+CREATE TRIGGER ctm_check_final_sum BEFORE UPDATE ON invoice
+FOR EACH ROW WHEN (NEW.status='final' AND OLD.status IS DISTINCT FROM 'final')
+EXECUTE FUNCTION ctm_check_final_sum();
+CREATE FUNCTION ctm_check_entry() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $entry$
+BEGIN
+ IF TG_OP='INSERT' THEN
+   IF NEW.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION USING ERRCODE='Z7103',MESSAGE='draft required'; END IF;
+ ELSIF NEW.status='final' AND OLD.status IS DISTINCT FROM 'final' THEN
+   IF OLD.status IS DISTINCT FROM 'draft' THEN RAISE EXCEPTION USING ERRCODE='Z7103',MESSAGE='draft required'; END IF;
+   IF NEW.finalized_at IS NULL THEN RAISE EXCEPTION USING ERRCODE='Z7104',MESSAGE='timestamp required'; END IF;
+   IF NEW.total='NaN'::numeric OR EXISTS (SELECT FROM invoice_line WHERE invoice_id=NEW.invoice_id AND amount='NaN'::numeric)
+   THEN RAISE EXCEPTION USING ERRCODE='Z7105',MESSAGE='invalid amount'; END IF;
+ END IF;
+ RETURN NEW;
+END $entry$;
+CREATE TRIGGER ctm_check_entry BEFORE INSERT OR UPDATE ON invoice FOR EACH ROW EXECUTE FUNCTION ctm_check_entry();

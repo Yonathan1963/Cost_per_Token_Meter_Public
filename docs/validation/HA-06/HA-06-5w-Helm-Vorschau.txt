@@ -1,0 +1,110 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $python = $null
+    foreach ($candidate in 'py.exe','python.exe') {
+        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+        if (!$cmd -or $cmd.Source -like '*WindowsApps*') { continue }
+        $flags = @()
+        if ($candidate -eq 'py.exe') { $flags = @('-3') }
+        & $cmd.Source @flags -c "import yaml,sys; print(sys.version.split()[0],yaml.__version__)"
+        if ($LASTEXITCODE -eq 0) { $python = $cmd.Source; break }
+    }
+    if (!$python) { throw 'Python 3 with PyYAML required. No installation performed.' }
+    $dir = Join-Path $env:TEMP ('ctm-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $test = Join-Path $dir 'check.py'
+        @'
+import os,copy,tempfile,hashlib,subprocess
+from pathlib import Path
+import sys,json,yaml,pathlib
+class Loader(yaml.SafeLoader):
+    def construct_mapping(self,node,deep=False):
+        result=super().construct_mapping(node,deep)
+        if len(result)!=len(node.value) or any(type(k)!=str for k in result):
+            raise ValueError("duplicate or non-string key")
+        return result
+
+def require(ok,msg):
+    if not ok: raise SystemExit(msg)
+def docs(text):
+    result={}
+    for d in yaml.load_all(text,Loader=Loader):
+        if d is None: continue
+        m=d['metadata']
+        key=(d['apiVersion'],d['kind'],m.get('namespace',''),m['name'])
+        require(key not in result,'Duplicate resource')
+        result[key]=d
+    return result
+def canon(d):
+    return json.dumps(d,sort_keys=True,allow_nan=False)
+def digest(d):
+    return hashlib.sha256(canon(sorted(d.items())).encode()).hexdigest()
+def desired(items):
+    result=copy.deepcopy(items)
+    dep,=[v for k,v in result.items() if k[1]=='Deployment' and k[3]=='cnpg-cloudnative-pg']
+    spec=dep['spec']
+    pod=spec['template']['spec']
+    init,vol=json.loads(r'''[{"name": "ctm-api-tls", "image": "docker.io/library/python@sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8", "imagePullPolicy": "IfNotPresent", "command": ["python3", "-I", "-B", "-c", "import os, socket, ssl, time, signal\nsignal.alarm(60)\nctx = ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')\nhost = os.environ['KUBERNETES_SERVICE_HOST']\nport = int(os.environ['KUBERNETES_SERVICE_PORT'])\nfor attempt in range(1, 16):\n    try:\n        with socket.create_connection((host, port), timeout=2) as raw:\n            with ctx.wrap_socket(raw, server_hostname=host):\n                print('API TLS OK', attempt, flush=True)\n                break\n    except ssl.SSLCertVerificationError:\n        raise\n    except OSError as exc:\n        print('API TLS retry', attempt, type(exc).__name__, flush=True)\n        if attempt == 15:\n            raise SystemExit(1)\n        time.sleep(2)"], "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "64Mi"}}, "securityContext": {"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "runAsNonRoot": true, "runAsUser": 65532, "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}, "volumeMounts": [{"name": "ca", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": true}]}, {"name": "ca", "configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}}]''')
+    require(spec['replicas']==3 and pod.get('serviceAccountName')=='cnpg-cloudnative-pg','Review topology')
+    mgr,=[c for c in pod['containers'] if c['name']=='manager']
+    pr=mgr['startupProbe']
+    require((pr['failureThreshold'],pr.get('periodSeconds',10))==(12,5),'Review probe')
+    require(not pod.get('initContainers') and all(v['name']!=vol['name'] for v in pod.get('volumes',[])),'Unexpected existing init or volume')
+    pod['initContainers']=[init]
+    pod.setdefault('volumes',[]).append(vol)
+    return result
+def render():
+    data=docs(sys.stdin.buffer.read())
+    require(len(data)==23,'Unexpected renderer resource count')
+    result=desired(data)
+    text=yaml.safe_dump_all(result.values(),explicit_start=True,sort_keys=False)
+    require(digest(docs(text))==digest(result),'Round trip failed')
+    Path(os.environ['CTM_CHECK']).write_text(digest(data)+' '+digest(result),encoding='ascii')
+    sys.stdout.buffer.write(text.encode())
+def run():
+    ctx=['--kube-context','docker-desktop','--namespace','cnpg-system']
+    def helm(*args):
+        require(args[0] in ('history','pull','get','template') or (args[0]=='upgrade' and '--dry-run=server' in args),'Dry run required')
+        r=subprocess.run(['helm.exe',*args],stdout=subprocess.PIPE,stdin=subprocess.DEVNULL)
+        require(not r.returncode,'Helm failed: '+args[0])
+        return r.stdout
+    def revision():
+        row=max(json.loads(helm('history','cnpg',*ctx,'-o','json')),key=lambda r:int(r['revision']))
+        require(int(row['revision'])==3 and row['status']=='deployed' and row['chart']=='cloudnative-pg-0.30.0','Expected deployed revision 3')
+    revision()
+    base=docs(helm('get','manifest','cnpg',*ctx,'--revision','3'))
+    print('Revision 3 resources:',len(base),flush=True)
+    require(len(base)==23,'Review release count')
+    expected=desired(base)
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        plug=root/'plugins'/'ctm-check'
+        plug.mkdir(parents=True)
+        helm('pull','cnpg/cloudnative-pg','--version','0.30.0','--destination',tmp)
+        chart=str(root/'cloudnative-pg-0.30.0.tgz')
+        os.environ['HELM_PLUGINS']=str(plug.parent)
+        marker=root/'fingerprints'
+        os.environ['CTM_CHECK']=str(marker)
+        cfg=dict(apiVersion='v1',type='postrenderer/v1',name='ctm-check',version='0.1.0',runtime='subprocess',runtimeConfig={'platformCommand':[dict(command=sys.executable,args=[str(Path(__file__).resolve()),'render'])]})
+        (plug/'plugin.yaml').write_text(yaml.safe_dump(cfg),encoding='utf-8')
+        args=['cnpg',chart,*ctx,'--reuse-values','--dry-run=server','--hide-secret','--post-renderer','ctm-check']
+        helm('upgrade',*args)
+        require(marker.exists(),'Postrenderer not called')
+        before,after=marker.read_text().split()
+        print('Input matches release:',before==digest(base),'Output matches candidate:',after==digest(expected))
+        require(before==digest(base) and after==digest(expected),'Review renderer inputs. No rollout.')
+    revision()
+    print('PASS HA-06.5w | Helm dry run | revision 3 | 23 resources | no rollout')
+try:
+    if sys.argv[1:]==['render']: render()
+    else: run()
+except Exception as exc:
+    raise SystemExit('Stopped: '+type(exc).__name__+' (manifest contents withheld)')
+'@ | Set-Content -LiteralPath $test -Encoding ASCII
+        & $python @flags $test
+        if ($LASTEXITCODE -ne 0) { throw 'Review HA-06.5w. No rollout.' }
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}

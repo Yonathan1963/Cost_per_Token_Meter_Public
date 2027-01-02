@@ -1,0 +1,101 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $file = (Resolve-Path '.\CTM-CNPG-HA-Labor.yaml').Path
+    $hash = '3d832e03ececfefbd5676643e88a12c2210004d8d6e288ba7e7a9e7ac0549c26'
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) { throw 'Unexpected values file.' }
+    $k = @('--context','docker-desktop','--namespace','cnpg-system')
+    $h = @('--kube-context','docker-desktop','--namespace','cnpg-system')
+    function Get-CtmOperatorResource {
+        $raw = kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Query failed: $args" }
+        return ($raw | ConvertFrom-Json)
+    }
+    function Test-CtmDatabase {
+        $raw = kubectl --context docker-desktop get clusters.postgresql.cnpg.io -A -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Check CNPG cluster scope' }
+        $items = @(($raw | ConvertFrom-Json).items)
+        $cl = $items[0]
+        if ($items.Count -ne 1 -or $cl.metadata.name -ne 'ctm-pg' -or $cl.metadata.namespace -ne 'ctm-db-lab' -or $cl.status.currentPrimary -ne 'ctm-pg-2' -or $cl.status.targetPrimary -ne 'ctm-pg-2' -or $cl.status.readyInstances -ne 3) { throw 'Check database topology' }
+        $sql = "SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery() AND (SELECT count(*) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum')=2;"
+        $id = kubectl --context docker-desktop -n ctm-db-lab exec ctm-pg-2 -c postgres -- psql -XAtq -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0 -or $id -ne '7719903963431231519') { throw 'Check database identity and streams' }
+        Write-Host 'ctm-pg-2 primary | 3 Ready | 2 quorum streams'
+    }
+    function Test-CtmRevision([int]$expected) {
+        $raw = helm history cnpg @h -o json
+        if ($LASTEXITCODE -ne 0) { throw 'History failed' }
+        $history = ConvertFrom-Json -InputObject ($raw -join "`n")
+        $rows = @($history | Sort-Object -Property { [int]$_.revision })
+        if ($rows.Count -eq 0) { throw 'Empty history' }
+        foreach ($entry in $rows) {
+            Write-Host "Revision=$($entry.revision) Status=$($entry.status) Chart=$($entry.chart)"
+        }
+        $r = $rows[-1]
+        if ($r.revision -ne $expected -or $r.status -ne 'deployed' -or $r.chart -ne 'cloudnative-pg-0.30.0') { throw "Expected latest revision $expected deployed cloudnative-pg-0.30.0. Found $($r.revision) $($r.status) $($r.chart)" }
+    }
+    $workers = @('desktop-worker','desktop-worker2','desktop-worker3')
+    foreach ($n in $workers) {
+        $node = Get-CtmOperatorResource node $n
+        if ($node.spec.unschedulable -or !($node.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }) -or ($node.spec.taints | Where-Object { $_.effect -in @('NoSchedule','NoExecute') })) { throw "Check $n" }
+    }
+
+    function Test-CtmState([int]$expected,[int]$limit) {
+        Test-CtmRevision $expected
+        $dep = Get-CtmOperatorResource deployment cnpg-cloudnative-pg
+        if ($dep.spec.replicas -ne 3 -or $dep.status.availableReplicas -ne 3 -or $dep.status.updatedReplicas -ne 3 -or $dep.spec.paused) { throw 'Check deployment' }
+    $valid = $false
+    for ($i=0; $i -lt 30; $i++) {
+        $pods = Get-CtmOperatorResource pods -l 'app.kubernetes.io/instance=cnpg,app.kubernetes.io/name=cloudnative-pg'
+        $ready = @($pods.items | Where-Object { !$_.metadata.deletionTimestamp -and ($_.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }) })
+        $places = @($ready | ForEach-Object { $_.spec.nodeName } | Sort-Object -Unique)
+        $lease = Get-CtmOperatorResource lease db9c8771.cnpg.io
+        $leader = @($ready | Where-Object { $lease.spec.holderIdentity -like ($_.metadata.name + '_*') })
+        $budget = Get-CtmOperatorResource pdb cnpg-cloudnative-pg
+        if ($ready.Count -eq 3 -and ($places -join ',') -eq ($workers -join ',') -and $leader.Count -eq 1 -and $budget.spec.minAvailable -eq 2 -and $budget.status.currentHealthy -eq 3 -and $budget.status.disruptionsAllowed -eq 1) { $valid=$true; break }
+        Start-Sleep -Seconds 2
+    }
+
+        if (!$valid) { throw 'Review placement, lease and PDB. Do not retry.' }
+        foreach ($pod in $ready) {
+            $m=@($pod.spec.containers | Where-Object { $_.name -eq 'manager' })
+            $probe=$m[0].startupProbe
+            Write-Host "$($pod.metadata.name) $($pod.spec.nodeName) threshold=$($probe.failureThreshold) period=$($probe.periodSeconds)"
+            if ($m.Count -ne 1 -or $probe.failureThreshold -ne $limit -or $probe.periodSeconds -ne 5 -or $probe.httpGet.path -ne '/readyz' -or $probe.httpGet.scheme -ne 'HTTPS' -or $probe.httpGet.port -ne 'webhook-server') { throw 'Review live probe' }
+        }
+        Write-Host "Operator leader=$($leader[0].metadata.name) node=$($leader[0].spec.nodeName)"
+        Test-CtmDatabase
+    }
+    $cid = '77c7111e823e30b850859de07cd8d278ff543bdaec1ee37bf01d980e85034bb1'
+    function Get-CtmWorker {
+        $raw = docker --context desktop-linux container inspect $cid
+        if ($LASTEXITCODE -ne 0) { throw 'Inspect worker manually' }
+        $w = @($raw | ConvertFrom-Json)[0]
+        $vol = @($w.Mounts | Where-Object { $_.Destination -eq '/var' -and $_.RW })
+        if ($w.Id -ne $cid -or $w.Name -ne '/desktop-worker' -or $w.HostConfig.AutoRemove -ne $false -or $w.HostConfig.RestartPolicy.Name -ne 'on-failure' -or $vol.Count -ne 1 -or $vol[0].Source -ne '/var/lib/docker/volumes/e1330d18456cd764802d2e1ada38603fa481e3558aa849dc092053db1a19f91b/_data') { throw 'Worker or storage changed' }
+        return $w
+    }
+    Test-CtmState 3 12
+    $w=Get-CtmWorker
+    Write-Host "Worker=$($w.Name) ID=$($w.Id) Status=$($w.State.Status)"
+    if ($w.State.Status -ne 'running' -or $w.State.Paused) { throw 'Worker unavailable' }
+    $raw=kubectl --context docker-desktop get pods -A --field-selector spec.nodeName=desktop-worker -o json
+    if ($LASTEXITCODE -ne 0) { throw 'Check pods' }
+    $active=@(($raw | ConvertFrom-Json).items | Where-Object { $_.status.phase -ne 'Succeeded' } | ForEach-Object { "$($_.metadata.namespace)/$($_.metadata.name)" } | Sort-Object)
+    $active
+    $target='cnpg-cloudnative-pg-587cfff756-pzh5f'
+    if (($active -join ',') -ne "cnpg-system/$target,ctm-db-lab/ctm-pg-1,kube-system/kindnet-t2gnv,kube-system/kube-proxy-7hrbn") { throw 'Review workloads' }
+    $db=@('--context','docker-desktop','-n','ctm-db-lab')
+    kubectl @db get pods,pvc -l cnpg.io/cluster=ctm-pg -o wide
+    if ($LASTEXITCODE -ne 0) { throw 'Check storage' }
+    $sql="SELECT application_name,pg_wal_lsn_diff(pg_current_wal_lsn(),replay_lsn) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' ORDER BY 1;"
+    $gaps=@(kubectl @db exec ctm-pg-2 -c postgres -- psql -XAtq -U postgres -d ctm -c $sql)
+    if ($LASTEXITCODE -ne 0) { throw 'SQL failed' }
+    $gaps
+    if (($gaps -join ',') -ne 'ctm-pg-1|0,ctm-pg-3|0') { throw 'Recheck replay gaps' }
+    $l=Get-CtmOperatorResource lease db9c8771.cnpg.io
+    Start-Sleep -Seconds 4
+    $next=Get-CtmOperatorResource lease db9c8771.cnpg.io
+    Write-Host "Holder=$($next.spec.holderIdentity) Renew=$($next.spec.renewTime)"
+    if ($l.spec.holderIdentity -notlike ($target+'_*') -or $l.spec.holderIdentity -ne $next.spec.holderIdentity -or $l.spec.renewTime -eq $next.spec.renewTime) { throw 'Review leader or renewal' }
+    Write-Host 'PASS HA-06.5e | read only | no worker stopped' -ForegroundColor Green
+}

@@ -1,0 +1,105 @@
+function Invoke-CtmHA067g {
+    param([switch]$Apply)
+    $ErrorActionPreference='Stop'
+    $k=@('--context','docker-desktop','--request-timeout=25s')
+    function Get-CtmPreviewObject {
+        $raw=kubectl @k get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw "Query failed $args" }
+        ConvertFrom-Json -InputObject ($raw -join "`n")
+    }
+    function Read-CtmPreviewSql($pod,$sql) {
+        $raw=kubectl @k -n ctm-db-lab exec $pod -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0) { throw "SQL failed $pod" }
+        $raw
+    }
+    Write-Host "HA-06.7g | PREFLIGHT | $([datetime]::UtcNow.ToString('o'))"
+    $expected=@{
+        ha05_b8e18a4a1ff040058079873a4949801c=300
+        ha05c_d95117bbdb3b42c0802af5f1a8fff2d5=300
+        ha05f_06fd8d131c294a4887faa09a36e2b74a=475
+        ha05r_c6e6d6dd496945fe8f62eba5c84cff02=300
+        ha05w_a07022f3d43440cd9b67ad8efde8f19b=955
+        ha064_37f970849f6b44f2b90c2eadaac17fe0=600
+        ha065_363b4b881ec648faabf671c1b9e1b84e=1200
+        ha065f_56e57e6ac3154134820c4b6daeb73371=1200
+        ha06_abd23cf120f54850905af90854d72e40=600
+        ha_probe_235e5be57265430c8a6b16c283a9f9ea=1
+        ha_probe_89e3161c41d24bc093b463c1e21806b0=1
+        ha_probe_f72b817d626b46fab933aed221886bd8=1
+    }
+    $db='ctm-db-lab'
+    $cl=(Get-CtmPreviewObject clusters.postgresql.cnpg.io ctm-pg -n $db).status
+    if ($cl.currentPrimary -ne 'ctm-pg-2' -or $cl.targetPrimary -ne 'ctm-pg-2' -or $cl.readyInstances -ne 3 -or $cl.phase -ne 'Cluster in healthy state') { throw 'Review cluster state' }
+    $id=Read-CtmPreviewSql ctm-pg-2 'SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery();'
+    if ($id -ne '7719903963431231519') { throw 'Review primary identity' }
+    $parts=foreach ($schema in $expected.Keys) {
+        "SELECT '$schema',count(*) FROM $schema.probe"
+    }
+    $query="BEGIN READ ONLY; SET LOCAL statement_timeout='10s'; "+($parts -join ' UNION ALL ')+"; COMMIT;"
+    function Test-CtmCounts($instance) {
+    $rows=@(Read-CtmPreviewSql $instance $query)
+    $total=0
+    foreach ($row in $rows) {
+        $key,$n=$row.Split('|')
+        if (!$expected.ContainsKey($key) -or [long]$n -ne $expected[$key]) { throw "Review row count $row" }
+        $total+=[long]$n
+    }
+    $tables=Read-CtmPreviewSql $instance 'SELECT count(*) FROM pg_stat_user_tables;'
+    if ($rows.Count -ne 12 -or $tables -ne '12' -or $total -ne 5933) { throw 'Review inventory' }
+    Write-Host "Primary vs restore | 12/12 counts match | rows=$total"
+    }
+    Test-CtmCounts ctm-pg-2
+    $target=Get-CtmPreviewObject pod ctm-pg-3 -n $db
+    $primary=Get-CtmPreviewObject pod ctm-pg-2 -n $db
+    $slices=(Get-CtmPreviewObject endpointslices -n $db -l kubernetes.io/service-name=ctm-pg-rw).items
+    $rw=@($slices | ForEach-Object { $_.endpoints } | Where-Object { $_.conditions.ready -eq $true })
+    if ($rw.Count -ne 1 -or $rw[0].targetRef.uid -ne $primary.metadata.uid -or $primary.status.podIP -notin $rw[0].addresses) { throw 'Review write endpoint' }
+    $standby=Read-CtmPreviewSql ctm-pg-3 'SELECT system_identifier,pg_is_in_recovery(),pg_is_wal_replay_paused() FROM pg_control_system();'
+    if ($standby -ne '7719903963431231519|t|f' -or $target.spec.nodeName -ne 'desktop-worker3') { throw 'Review standby' }
+    $streams=@(Read-CtmPreviewSql ctm-pg-2 "SELECT application_name,pg_wal_lsn_diff(pg_current_wal_lsn(),replay_lsn) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' ORDER BY application_name;")
+    $streams
+    if (($streams -join ',') -ne 'ctm-pg-1|0,ctm-pg-3|0') { throw 'Review replication snapshot' }
+    $lease=(Get-CtmPreviewObject lease db9c8771.cnpg.io -n cnpg-system).spec
+    $leader=$lease.holderIdentity.Split('_')[0]
+    $op=Get-CtmPreviewObject pod $leader -n cnpg-system
+    $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($lease.renewTime)).TotalSeconds
+    Write-Host "RW=$($primary.status.podIP) Target=$($target.status.podIP) Leader=$leader Node=$($op.spec.nodeName) LeaseAge=$age"
+    if ($age -lt -2 -or $age -gt 10 -or $op.spec.nodeName -ne 'desktop-worker3' -or $op.metadata.deletionTimestamp -or !$op.status.containerStatuses[0].ready) { throw 'Review leader' }
+    $dep=Get-CtmPreviewObject deployment cnpg-cloudnative-pg -n cnpg-system
+    $holder=(Get-CtmPreviewObject lease ctm-pg -n $db).spec.holderIdentity
+    if ($dep.status.availableReplicas -ne 3 -or $holder -ne 'ctm-pg-2' -or $target.metadata.deletionTimestamp -or $primary.metadata.deletionTimestamp) { throw 'Review deployment, DB lease or pods' }
+    if (!$Apply) {
+        Write-Host 'PASS HA-06.7g PREVIEW | no changes'
+        return
+    }
+    Write-Host "REQUEST ctm-pg-2 -> ctm-pg-3 UTC=$([datetime]::UtcNow.ToString('o'))"
+    kubectl cnpg promote ctm-pg ctm-pg-3 --context docker-desktop -n ctm-db-lab
+    if ($LASTEXITCODE -ne 0) { throw 'Request outcome uncertain. Inspect cluster. Do not retry.' }
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $ok=$false
+    while ($timer.Elapsed.TotalSeconds -lt 240) {
+        Start-Sleep -Seconds 4
+        $cl=(Get-CtmPreviewObject clusters.postgresql.cnpg.io ctm-pg -n $db).status
+        Write-Host "Primary=$($cl.currentPrimary) Target=$($cl.targetPrimary) Ready=$($cl.readyInstances) Phase=$($cl.phase)"
+        if ($cl.currentPrimary -ne 'ctm-pg-3' -or $cl.targetPrimary -ne 'ctm-pg-3' -or $cl.readyInstances -ne 3 -or $cl.phase -ne 'Cluster in healthy state') { continue }
+        $new=Get-CtmPreviewObject pod ctm-pg-3 -n $db
+        $holder=(Get-CtmPreviewObject lease ctm-pg -n $db).spec.holderIdentity
+        $slices=(Get-CtmPreviewObject endpointslices -n $db -l kubernetes.io/service-name=ctm-pg-rw).items
+        $rw=@($slices | ForEach-Object { $_.endpoints } | Where-Object { $_.conditions.ready -eq $true })
+        if ($holder -ne 'ctm-pg-3' -or $rw.Count -ne 1 -or $rw[0].targetRef.uid -ne $new.metadata.uid -or $new.status.podIP -notin $rw[0].addresses) { continue }
+        $r=@(Read-CtmPreviewSql ctm-pg-3 "SELECT system_identifier,application_name,pg_wal_lsn_diff(pg_current_wal_lsn(),replay_lsn) FROM pg_control_system() CROSS JOIN pg_stat_replication WHERE NOT pg_is_in_recovery() AND state='streaming' AND sync_state='quorum' ORDER BY application_name;")
+        $r
+        if (($r -join ',') -eq '7719903963431231519|ctm-pg-1|0,7719903963431231519|ctm-pg-2|0') { $ok=$true; break }
+    }
+    kubectl cnpg status ctm-pg --context docker-desktop -n ctm-db-lab
+    if ($LASTEXITCODE -ne 0 -or !$ok) { throw 'Review recovery. Do not repeat promotion.' }
+    Test-CtmCounts ctm-pg-3
+    $lease=(Get-CtmPreviewObject lease db9c8771.cnpg.io -n cnpg-system).spec
+    $leader=$lease.holderIdentity.Split('_')[0]
+    $op=Get-CtmPreviewObject pod $leader -n cnpg-system
+    $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($lease.renewTime)).TotalSeconds
+    Write-Host "Primary=ctm-pg-3 RW=$($new.status.podIP) Leader=$leader Node=$($op.spec.nodeName) LeaseAge=$age"
+    if ($age -lt -2 -or $age -gt 10 -or $op.spec.nodeName -ne 'desktop-worker3' -or $new.spec.nodeName -ne 'desktop-worker3' -or $op.metadata.deletionTimestamp -or !$op.status.containerStatuses[0].ready) { throw 'Database switched. Review operator placement. Do not repeat.' }
+    Write-Host 'PASS HA-06.7g APPLY | both roles on desktop-worker3 | no worker stopped' -ForegroundColor Green
+}
+Invoke-CtmHA067g

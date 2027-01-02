@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cost-per-token-meter"
+version = "0.2.0"
+description = "Metering, cost allocation and billing per token for AI inference (draft reference application)"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Antonius Klein" }]
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "psycopg[binary]>=3.1",
+  "psycopg-pool>=3.2",
+  "openpyxl>=3.1",
+  "httpx>=0.27",
+  "prometheus-client>=0.20",
+  "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+validation = ["PyYAML>=6.0.5,<7"]
+dev = ["pytest>=8", "ruff>=0.4"]
+
+[project.scripts]
+ctm = "ctm.cli:main"
+
+[project.entry-points."ctm.adapters"]
+# third-party adapters register here, e.g.:  my_pdu = "my_package.my_pdu"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ctm = ["static/*", "sim/*.json"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["B008"]  # FastAPI dependencies in defaults
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

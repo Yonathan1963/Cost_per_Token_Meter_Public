@@ -1,0 +1,83 @@
+{{- if .Values.demo.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "ctm.fullname" . }}-demo-seed
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+    app.kubernetes.io/component: demo-seed
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"          # after the migration job (-5)
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels: {{- include "ctm.selector" . | nindent 8 }}
+        app.kubernetes.io/component: demo-seed
+    spec:
+      {{- include "ctm.podCommon" . | nindent 6 }}
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: {{ include "ctm.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["seed", "--demo", "--adapters", "protocols", "--sim-host", "{{ include "ctm.fullname" . }}-simulator",
+                 "--backfill-days", "{{ .Values.demo.backfillDays }}"]
+          env: {{- include "ctm.dbEnv" (dict "ctx" . "direct" true) | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ctm.fullname" . }}-simulator
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+    app.kubernetes.io/component: simulator
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "ctm.selector" . | nindent 6 }}
+      app.kubernetes.io/component: simulator
+  template:
+    metadata:
+      labels: {{- include "ctm.selector" . | nindent 8 }}
+        app.kubernetes.io/component: simulator
+    spec:
+      {{- include "ctm.podCommon" . | nindent 6 }}
+      containers:
+        - name: simulator
+          image: {{ include "ctm.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["simulator"]
+          env:
+            - name: CTM_SIM_API_URL
+              value: "http://{{ include "ctm.fullname" . }}-api:{{ .Values.api.service.port }}"
+            - name: CTM_SIM_INGEST_TOKEN
+              value: demo-ingest-token     # demo principal, created by the seed job
+          ports:
+            - { name: redfish, containerPort: 8081 }
+            - { name: dcgm, containerPort: 9400 }
+            - { name: modbus, containerPort: 5020 }
+            - { name: snmp, containerPort: 1161, protocol: UDP }
+          readinessProbe:
+            httpGet: { path: /metrics, port: dcgm }
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ctm.fullname" . }}-simulator
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "ctm.selector" . | nindent 4 }}
+    app.kubernetes.io/component: simulator
+  ports:
+    - { name: redfish, port: 8081, targetPort: redfish }
+    - { name: dcgm, port: 9400, targetPort: dcgm }
+    - { name: modbus, port: 5020, targetPort: modbus }
+    - { name: snmp, port: 1161, targetPort: snmp, protocol: UDP }
+{{- end }}

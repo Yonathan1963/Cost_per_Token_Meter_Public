@@ -1,0 +1,117 @@
+{{- $component := "api" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ctm.fullname" . }}-api
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  {{- if not .Values.api.autoscaling.enabled }}
+  replicas: {{ .Values.api.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }   # never fewer ready pods than before
+  selector:
+    matchLabels: {{- include "ctm.selector" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels: {{- include "ctm.selector" . | nindent 8 }}
+        app.kubernetes.io/component: api
+    spec:
+      {{- include "ctm.podCommon" . | nindent 6 }}
+      {{- include "ctm.spread" (dict "ctx" . "component" $component) | nindent 6 }}
+      terminationGracePeriodSeconds: 40
+      containers:
+        - name: api
+          image: {{ include "ctm.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["api", "--workers", "{{ .Values.api.workers }}"]
+          ports: [{ name: http, containerPort: 8080 }]
+          env: {{- include "ctm.dbEnv" (dict "ctx" . "direct" false "service" "api") | nindent 12 }}
+            - name: CTM_BOOTSTRAP_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ include "ctm.bootstrapSecret" . }}, key: token } }
+          readinessProbe:
+            httpGet: { path: /healthz/ready, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /healthz/live, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          startupProbe:
+            httpGet: { path: /healthz/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          lifecycle:
+            preStop:                      # let the load balancer drop the endpoint first
+              exec: { command: ["python", "-c", "import time; time.sleep(10)"] }
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ctm.fullname" . }}-api
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: {{ .Values.api.service.type }}
+  selector: {{- include "ctm.selector" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  ports: [{ name: http, port: {{ .Values.api.service.port }}, targetPort: http }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "ctm.fullname" . }}-api
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.api.pdb.minAvailable }}
+  selector:
+    matchLabels: {{- include "ctm.selector" . | nindent 6 }}
+      app.kubernetes.io/component: api
+{{- if .Values.api.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "ctm.fullname" . }}-api
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ include "ctm.fullname" . }}-api }
+  minReplicas: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage }} } }
+{{- end }}
+{{- if .Values.api.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "ctm.fullname" . }}
+  labels: {{- include "ctm.labels" . | nindent 4 }}
+  {{- with .Values.api.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.api.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.api.ingress.tls }}
+  tls: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.api.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ include "ctm.fullname" . }}-api, port: { name: http } } }
+{{- end }}

@@ -1,0 +1,30 @@
+# Values for the Helm chart cnpg/cloudnative-pg, tested with chart 0.30.0 (operator 1.31.0).
+# Three operators on different nodes: if one node fails, another operator takes over.
+replicaCount: 3
+
+# Replace one operator after the other. With the default (first start a fourth one) an update waits forever if a rule
+# allows only one operator per node and every node already has one.
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    nodeTaintsPolicy: Honor     # ignore the control plane and failed nodes, so a replacement always finds a place
+    matchLabelKeys: [pod-template-hash]
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: cloudnative-pg
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+webhook:
+  startupProbe:
+    failureThreshold: 12        # 60 seconds to start on a busy node
+    periodSeconds: 5

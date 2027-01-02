@@ -1,0 +1,214 @@
+& {
+    Write-Host 'HA-06.2 | one operator eviction | docker-desktop only'
+    $ErrorActionPreference = 'Stop'
+    $k = @('--request-timeout=8s','--context','docker-desktop','-n','ctm-db-lab')
+    $ids = @('f72b817d626b46fab933aed221886bd8','89e3161c41d24bc093b463c1e21806b0','235e5be57265430c8a6b16c283a9f9ea')
+    function Get-CtmLabObject([string]$kind,[string]$name) {
+        $raw = & kubectl @k get $kind $name -o json
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read $kind $name" }
+        return ($raw | ConvertFrom-Json)
+    }
+    function Read-CtmLabSql([string]$pod,[string]$sql) {
+        $rows = & kubectl @k exec $pod -c postgres -- psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0) { throw "SQL check failed on $pod" }
+        return $rows
+    }
+    function Get-CtmWriter {
+    $slices = kubectl @k get endpointslices.discovery.k8s.io -l kubernetes.io/service-name=ctm-pg-rw -o json
+    if ($LASTEXITCODE -ne 0) { throw 'EndpointSlice query failed' }
+    $rw = @(($slices | ConvertFrom-Json).items | ForEach-Object { $_.endpoints } | Where-Object { $_.conditions.ready -eq $true } | ForEach-Object { $_.targetRef.name } | Sort-Object -Unique)
+        return ($rw -join ',')
+    }
+    function Test-CtmRoles([string]$leader,[string]$peers) {
+    $cl = Get-CtmLabObject 'clusters.postgresql.cnpg.io' 'ctm-pg'
+    if ($cl.status.currentPrimary -ne $leader -or $cl.status.targetPrimary -ne $leader -or $cl.status.readyInstances -ne 3 -or $cl.spec.instances -ne 3) { throw 'Check cluster roles and readiness' }
+    $nodes = @()
+    foreach ($p in 'ctm-pg-1','ctm-pg-2','ctm-pg-3') {
+        $pod = Get-CtmLabObject pod $p
+        $ready = $pod.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }
+        $role = if ($p -eq $leader) { 'primary' } else { 'replica' }
+        Write-Host "$p $($pod.spec.nodeName) UID=$($pod.metadata.uid)"
+        if (!$ready -or $pod.metadata.deletionTimestamp -or $pod.metadata.labels.'cnpg.io/cluster' -ne 'ctm-pg' -or $pod.metadata.labels.'cnpg.io/instanceRole' -ne $role) { throw "Check pod $p" }
+        $nodes += $pod.spec.nodeName
+        $sqlRole = Read-CtmLabSql $p "SELECT CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END;"
+        if ($sqlRole -ne $role) { throw "Unexpected SQL role: $p" }
+        foreach ($id in $ids) {
+            $value = @(Read-CtmLabSql $p "SELECT marker FROM ha_probe_${id}.probe;")
+            if ($value.Count -ne 1 -or $value[0] -cne $id) { throw "Check marker $id on $p" }
+        }
+        Write-Host "$role markers=3/3"
+    }
+    if (@($nodes | Sort-Object -Unique).Count -ne 3) { throw 'Worker placement changed' }
+    $streams = @(Read-CtmLabSql $leader "SELECT application_name FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' ORDER BY application_name;")
+    if (($streams -join ',') -ne $peers) { throw 'Check quorum' }
+    Write-Host "Streaming quorum: $peers"
+    $writer = Get-CtmWriter
+    Write-Host "ctm-pg-rw -> $writer"
+    if ($writer -ne $leader) { throw 'Check write service' }
+    }
+    $folder = Join-Path $env:LOCALAPPDATA 'CTM-Lab\Backups\70b901ba51664040a4971a0f5ab72b8e'
+    $archive = Join-Path $folder 'markers.dump'
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'BBEA19769220FCCF760F06446D275953F35192373499664517792FA6F1EFD2B5') { throw 'Check archive' }
+    $op = @('--context','docker-desktop','--request-timeout=8s','-n','cnpg-system')
+    $old = 'cnpg-cloudnative-pg-75bd45ff9c-dn62b'
+    $leaseName = 'db9c8771.cnpg.io'
+    $lock = Join-Path $folder 'HA06-operator-attempt.txt'
+    if (Test-Path -LiteralPath $lock) { throw 'Already attempted' }
+    function Get-CtmOperatorObject {
+        $raw = kubectl @op get @args -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Operator query failed' }
+        return ($raw | ConvertFrom-Json)
+    }
+    function Test-CtmOperator {
+        $all = kubectl --context docker-desktop get clusters.postgresql.cnpg.io -A -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Check CNPG clusters' }
+        $items = @(($all | ConvertFrom-Json).items)
+        if ($items.Count -ne 1 -or $items[0].metadata.namespace -ne 'ctm-db-lab' -or $items[0].metadata.name -ne 'ctm-pg' -or $items[0].status.currentPrimary -ne 'ctm-pg-2' -or $items[0].status.readyInstances -ne 3) { throw 'Review cluster scope' }
+        $dep = Get-CtmOperatorObject deployment cnpg-cloudnative-pg
+        $rs = Get-CtmOperatorObject rs cnpg-cloudnative-pg-75bd45ff9c
+        $l = Get-CtmOperatorObject lease $leaseName
+        $p = Get-CtmOperatorObject pod $old
+        if ($dep.spec.replicas -ne 1 -or $dep.status.availableReplicas -ne 1 -or $dep.spec.paused -or $dep.metadata.deletionTimestamp -or $rs.metadata.ownerReferences[0].uid -ne $dep.metadata.uid -or $p.metadata.ownerReferences[0].uid -ne $rs.metadata.uid -or $p.metadata.deletionTimestamp -or $p.spec.containers[0].image -ne 'ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0' -or $l.spec.holderIdentity -ne 'cnpg-cloudnative-pg-75bd45ff9c-dn62b_628e0ab6-d9e8-44be-9e31-57471426fa6c') { throw 'Operator changed' }
+        return $p
+    }
+    $initial = Test-CtmOperator
+    Test-CtmRoles ctm-pg-2 'ctm-pg-1,ctm-pg-3'
+    $sys = Read-CtmLabSql ctm-pg-2 'SELECT system_identifier FROM pg_control_system();'
+    if ($sys -ne '7719903963431231519') { throw 'Wrong database' }
+    $ip = kubectl @k get pod ctm-pg-2 -o jsonpath='{.status.podIP}'
+    if ($LASTEXITCODE -ne 0 -or $ip -notmatch '^[0-9.]+$') { throw 'Check primary IP' }
+    $tag = [guid]::NewGuid().ToString('N')
+    $name = "ha06-$tag"
+    $schema = "ha06_$tag"
+    Write-Host "Pod=$name Schema=$schema ExpectedPrimaryIP=$ip"
+    $script = @'
+set -eu
+cd /tmp
+psql --version
+check=$(psql -XAtq -v ON_ERROR_STOP=1 -c "SELECT current_database(), current_user, host(inet_server_addr()), pg_is_in_recovery(), current_setting('synchronous_commit'), ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();")
+echo "DB|user|server|recovery|sync_commit|TLS: $check"
+test "$check" = "ctm|ctm|__IP__|f|on|t"
+command -v timeout
+export PGAPPNAME='__SCHEMA__'
+psql -X -v ON_ERROR_STOP=1 -c "CREATE SCHEMA __SCHEMA__; CREATE TABLE __SCHEMA__.probe(id int PRIMARY KEY CHECK(id BETWEEN 1 AND 600), source_ip inet DEFAULT inet_server_addr());"
+i=1
+while [ "$i" -le 600 ]; do
+  read -r t rest </proc/uptime
+  rc=0
+  result=$(timeout -s KILL 4 psql -XAtq -v ON_ERROR_STOP=1 -c "INSERT INTO __SCHEMA__.probe(id) VALUES ($i) RETURNING host(source_ip);" 2>/tmp/error) || rc=$?
+  read -r end rest </proc/uptime
+  if [ "$rc" = 0 ] && [ -n "$result" ]; then
+    echo "ACK $i $t $end $result"
+  else
+    echo "UNKNOWN $i $t $end $rc"
+    msg=$(head -c 500 /tmp/error | tr '\r\n' '  ')
+    echo "ERR $i rc=$rc $msg"
+  fi
+  i=$((i+1))
+  sleep 0.1
+done
+'@
+    $script = $script.Replace('__SCHEMA__',$schema).Replace('__IP__',$ip).Replace("`r",'')
+    $envList = @(
+        @{name='PGHOST';value='ctm-pg-rw'}
+        @{name='PGDATABASE';value='ctm'}
+        @{name='PGSSLMODE';value='require'}
+        @{name='PGCONNECT_TIMEOUT';value='5'}
+        @{name='PGOPTIONS';value='-c statement_timeout=5000 -c synchronous_commit=on'}
+        @{name='PGUSER';valueFrom=@{secretKeyRef=@{name='ctm-pg-app';key='username'}}}
+        @{name='PGPASSWORD';valueFrom=@{secretKeyRef=@{name='ctm-pg-app';key='password'}}}
+    )
+    $spec = @{
+        apiVersion='v1';kind='Pod';metadata=@{name=$name}
+        spec=@{
+            nodeSelector=@{'kubernetes.io/hostname'='desktop-worker'}
+            automountServiceAccountToken=$false;restartPolicy='Never';activeDeadlineSeconds=420
+            containers=@(@{name='probe';image='postgres:16-alpine';command=@('/bin/sh','-c',$script);env=$envList
+                securityContext=@{runAsUser=70;runAsNonRoot=$true;allowPrivilegeEscalation=$false;capabilities=@{drop=@('ALL')};seccompProfile=@{type='RuntimeDefault'}}
+            })
+        }
+    }
+    $spec | ConvertTo-Json -Depth 15 -Compress | kubectl @k create -f -
+    if ($LASTEXITCODE -ne 0) { throw 'Pod creation failed' }
+    $ready = $false
+    for ($i=0; $i -lt 45; $i++) {
+        Start-Sleep -Seconds 1
+        $client = Get-CtmLabObject pod $name
+        if ($client.status.phase -in @('Failed','Succeeded')) { kubectl @k logs $name --tail=10; throw 'Client ended. No stop.' }
+        if ($client.status.phase -ne 'Running') { continue }
+        $log = @(kubectl @k logs $name)
+        if ($LASTEXITCODE -ne 0 -or ($log -match '^UNKNOWN ')) { throw 'Check client. No stop.' }
+        if (@($log -match '^ACK ').Count -ge 60) { $ready=$true; break }
+    }
+    if (!$ready) { throw 'No baseline. No eviction.' }
+    $target = Test-CtmOperator
+    if (!$target.metadata.uid -or $target.metadata.uid -ne $initial.metadata.uid -or !$target.metadata.resourceVersion) { throw 'Target changed' }
+    $body = @{apiVersion='policy/v1';kind='Eviction';metadata=@{name=$old;namespace='cnpg-system'};deleteOptions=@{preconditions=@{uid=$target.metadata.uid;resourceVersion=$target.metadata.resourceVersion}}} | ConvertTo-Json -Depth 6 -Compress
+    $guard=[IO.File]::Open($lock,[IO.FileMode]::CreateNew)
+    $guard.Dispose()
+    Write-Host "Before eviction: $($log[-1])"
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $body | kubectl --context docker-desktop create --raw "/api/v1/namespaces/cnpg-system/pods/$old/eviction" -f -
+    if ($LASTEXITCODE -ne 0) { throw 'Inspect operator and PDB. No retry.' }
+    $seenReady=$false
+    $seenLease=$false
+    $recovered=$false
+    while ($timer.Elapsed.TotalSeconds -lt 180) {
+        $list=Get-CtmOperatorObject pods -l 'app.kubernetes.io/instance=cnpg,app.kubernetes.io/name=cloudnative-pg'
+        $new=@($list.items | Where-Object { !$_.metadata.deletionTimestamp -and $_.metadata.uid -ne $target.metadata.uid -and $_.metadata.ownerReferences[0].uid -eq $target.metadata.ownerReferences[0].uid })
+        if ($new.Count -eq 1) {
+            $n=$new[0].metadata.name
+            $r=$new[0].status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }
+            $l=Get-CtmOperatorObject lease $leaseName
+            $held=$l.spec.holderIdentity -like ($n + '_*')
+            if ($r -and !$seenReady) { Write-Host "ReadyObservedSeconds=$($timer.Elapsed.TotalSeconds) Pod=$n"; $seenReady=$true }
+            if ($held -and !$seenLease) { Write-Host "LeaderObservedSeconds=$($timer.Elapsed.TotalSeconds) Holder=$($l.spec.holderIdentity)"; $seenLease=$true }
+            if ($r -and $held) { $recovered=$true; break }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host "Operator recovered=$recovered"
+    $post=@(kubectl @k logs $name)
+    if ($LASTEXITCODE -ne 0) { throw 'Inspect client logs' }
+    Write-Host "At end of observation: $($post[-1])"
+    for ($i=0; $i -lt 150; $i++) {
+        $client=Get-CtmLabObject pod $name
+        if ($client.status.phase -in @('Failed','Succeeded')) { break }
+        Start-Sleep -Seconds 2
+    }
+    $lines=@(kubectl @k logs $name)
+    if ($LASTEXITCODE -ne 0) { throw 'Inspect logs' }
+    $path=Join-Path $folder "$name.log"
+    $lines | Set-Content -LiteralPath $path -Encoding ASCII
+    Write-Host "Log=$path"
+    $acks=@($lines -match '^ACK ')
+    $unknown=@($lines -match '^UNKNOWN ')
+    Write-Host "ACK=$($acks.Count) UNKNOWN=$($unknown.Count)"
+    $lines | Where-Object { $_ -match '^(UNKNOWN|ERR) ' } | Select-Object -First 10
+    $max=0
+    $prev=0
+    $expected=0
+    foreach ($line in $acks) {
+        $parts=$line -split ' '
+        $expected++
+        $t=[double]::Parse($parts[3],[Globalization.CultureInfo]::InvariantCulture)
+        if ($prev -gt 0) { $max=[math]::Max([double]$max,($t-$prev)) }
+        $prev=$t
+        if ([int]$parts[1] -ne $expected -or $parts[4] -ne $ip) { $recovered=$false }
+    }
+    Write-Host "MaxAckGapSeconds=$([math]::Round($max,2))"
+    Test-CtmRoles ctm-pg-2 'ctm-pg-1,ctm-pg-3'
+    foreach ($p in 'ctm-pg-2','ctm-pg-1','ctm-pg-3') {
+        for ($i=0;$i -lt 10;$i++) {
+            $rows=Read-CtmLabSql $p "SELECT count(*) FROM $schema.probe WHERE source_ip='$ip';"
+            if ($rows -eq '600') { break }
+            Start-Sleep -Seconds 1
+        }
+        Write-Host "$p rows=$rows"
+        if ($rows -ne '600') { $recovered=$false }
+    }
+    kubectl @op get pods -o wide
+    kubectl @op get leases
+    if (!$recovered -or $acks.Count -ne 600 -or $unknown.Count -or $client.status.phase -ne 'Succeeded' -or @($post -match '^ACK ').Count -ge 600 -or (Get-CtmOperatorObject lease $leaseName).spec.holderIdentity -notlike ($n + '_*') -or (Get-CtmOperatorObject deployment cnpg-cloudnative-pg).status.availableReplicas -ne 1) { throw 'Review results. Do not repeat eviction.' }
+    Write-Host 'PASS HA-06.2 | replacement ready and leader | 600 ACK | 3 x 600 rows' -ForegroundColor Green
+}

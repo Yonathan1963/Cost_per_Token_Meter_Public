@@ -1,0 +1,55 @@
+& {
+    $ErrorActionPreference='Stop'
+    if (!(Test-Path .\src -PathType Container) -or !(Test-Path .\pyproject.toml -PathType Leaf)) { throw 'Open PowerShell in Cost_per_Token_Meter' }
+    $commit=git rev-parse --verify HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Check repository' }
+    $changes=@(git --no-optional-locks status --porcelain -- src db tests pyproject.toml)
+    if ($LASTEXITCODE -ne 0) { throw 'Git status failed' }
+    Write-Host "HA-07.1a | HEAD=$commit | status entries in scope=$($changes.Count)"
+    $code=@'
+import ast, re, sys, pathlib
+P=pathlib.Path
+print("Python",sys.version.split()[0])
+patterns={
+"DB":r"psycopg|asyncpg|sqlalchemy|connectionpool|create_engine|\.connect\(|\.acquire\(|pool_pre_ping",
+"TX":r"\b(transaction|commit|rollback|autocommit|begin|isolation_level|flush)\b",
+"WRITE":r"insert\s+into|copy_from|\.copy\(|\.execute(many)?\(|\.insert\(|\.add_all\(|upsert",
+"RETRY":r"retry|backoff|tenacity|\.sleep\(|timeout|operationalerror|interfaceerror|connectionerror|sqlstate|disconnect|reconnect",
+"KEY":r"on\s+conflict|unique|primary\s+key|idempoten|dedup|event_id|request_id|sample_id|message_id|uuid4",
+"BUFFER":r"queue|outbox|spool|buffer|pending|checkpoint|offset|dead_letter|redis",
+"LEASE":r"lease|advisory_lock|leader_elect"}
+rx={k:re.compile(v,re.I) for k,v in patterns.items()}
+deps=re.findall(r'(?i)\b(?:psycopg[\w-]*|asyncpg|sqlalchemy|tenacity|backoff|redis|alembic|httpx|fastapi)\b',P('pyproject.toml').read_text(encoding='utf-8-sig'))
+print('Dependency hints:', ', '.join(sorted(set(deps))))
+files=sorted(p for root in ('src','db','tests') for p in P(root).rglob('*') if p.suffix.lower() in ('.py','.sql') and p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(P.cwd().resolve()) and not set(p.parts)&{'.venv','venv','__pycache__'})
+if not any(p.parts[0]=='src' for p in files): sys.exit('No source files')
+skips=0
+for p in files:
+    path=p.as_posix()
+    try:
+        s=p.read_text(encoding='utf-8-sig')
+        tree=ast.parse(s) if p.suffix.lower()=='.py' else None
+    except (SyntaxError,UnicodeError,OSError) as exc:
+        print('SKIP',path,type(exc).__name__);skips+=1;continue
+    hits={}
+    for i,line in enumerate(s.splitlines(),1):
+        if line.lstrip().startswith(('#','--')):continue
+        for key,r in rx.items():
+            if r.search(line):hits.setdefault(key,[]).append(i)
+    focus=re.search('collect|ingest|worker|usage|meter|persist|database|storage|repository|billing|token|/db[./]',path,re.I)
+    if not hits and not focus:continue
+    if p.parts[0]=='tests':
+        if focus or set(hits)&{'KEY','RETRY','BUFFER','LEASE'}:print('TEST',path,','.join(hits))
+        continue
+    print(path,' '.join(k+'='+','.join(map(str,v[:6]))+('+' if len(v)>6 else '') for k,v in hits.items()))
+    if tree:
+        funcs=sorted((n for n in ast.walk(tree) if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))),key=lambda n:n.lineno)
+        for n in funcs:
+            keys=[k for k,v in hits.items() if any(n.lineno<=i<=n.end_lineno for i in v)]
+            if keys and (focus or set(keys)&{'WRITE','TX','BUFFER','LEASE','DB','RETRY'}):
+                print(' ',n.name,str(n.lineno)+'-'+str(n.end_lineno),','.join(keys))
+print('END HA-07.1a | scanned',len(files),'skipped',skips,'| static inventory only')
+'@
+    $code | python -I -B -
+    if ($LASTEXITCODE -ne 0) { throw 'Review Python output. Python 3.9+ required.' }
+}

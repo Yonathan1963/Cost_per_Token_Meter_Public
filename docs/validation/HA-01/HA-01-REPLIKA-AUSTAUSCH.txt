@@ -1,0 +1,94 @@
+& {
+    Write-Host 'HA-01 | ONE CONTROLLED EVICTION | ctm-pg-2'
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','-n','ctm-db-lab')
+    $ids = @('f72b817d626b46fab933aed221886bd8','89e3161c41d24bc093b463c1e21806b0','235e5be57265430c8a6b16c283a9f9ea')
+    function Get-CtmLabObject([string]$kind,[string]$name) {
+        $raw = & kubectl @k get $kind $name -o json
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read $kind $name" }
+        return ($raw | ConvertFrom-Json)
+    }
+    function Read-CtmLabSql([string]$pod,[string]$sql) {
+        $rows = & kubectl @k exec $pod -c postgres -- psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0) { throw "SQL check failed on $pod" }
+        return $rows
+    }
+    $old = 'cd4a1616-e170-4529-918f-8e479b7ebe69'
+    $claims = @{'ctm-pg-2'='e650d725-db69-4d5e-916c-9f446d433d24';'ctm-pg-2-wal'='395c3253-3272-4882-b79a-83eb0d47dcf6'}
+    function Test-CtmState([string]$expectedUid) {
+    $cl = Get-CtmLabObject 'clusters.postgresql.cnpg.io' 'ctm-pg'
+    if ($cl.status.currentPrimary -ne 'ctm-pg-1' -or $cl.status.targetPrimary -ne 'ctm-pg-1' -or $cl.status.readyInstances -ne 3 -or $cl.spec.instances -ne 3) { throw 'Check cluster roles and readiness' }
+    $nodes = @()
+    foreach ($p in 'ctm-pg-1','ctm-pg-2','ctm-pg-3') {
+        $pod = Get-CtmLabObject pod $p
+        $ready = $pod.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' }
+        $role = if ($p -eq 'ctm-pg-1') { 'primary' } else { 'replica' }
+        Write-Host "$p $($pod.spec.nodeName) UID=$($pod.metadata.uid)"
+        if (!$ready -or $pod.metadata.deletionTimestamp -or $pod.metadata.labels.'cnpg.io/cluster' -ne 'ctm-pg' -or $pod.metadata.labels.'cnpg.io/instanceRole' -ne $role) { throw "Check pod $p" }
+        if ($p -eq 'ctm-pg-2' -and ($pod.metadata.uid -ne $expectedUid -or $pod.spec.nodeName -ne 'desktop-worker2')) { throw 'Target UID or node changed' }
+        $nodes += $pod.spec.nodeName
+        $sqlRole = Read-CtmLabSql $p "SELECT CASE WHEN pg_is_in_recovery() THEN 'replica' ELSE 'primary' END;"
+        if ($sqlRole -ne $role) { throw "Unexpected SQL role: $p" }
+        foreach ($id in $ids) {
+            $value = @(Read-CtmLabSql $p "SELECT marker FROM ha_probe_${id}.probe;")
+            if ($value.Count -ne 1 -or $value[0] -cne $id) { throw "Check marker $id on $p" }
+        }
+        Write-Host "$role markers=3/3"
+    }
+    if (@($nodes | Sort-Object -Unique).Count -ne 3) { throw 'Worker placement changed' }
+    $streams = @(Read-CtmLabSql 'ctm-pg-1' "SELECT application_name FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' ORDER BY application_name;")
+    if (($streams -join ',') -ne 'ctm-pg-2,ctm-pg-3') { throw 'Check quorum' }
+    Write-Host 'Streaming quorum: ctm-pg-2, ctm-pg-3'
+    foreach ($n in 'ctm-pg-2','ctm-pg-2-wal') {
+        $claim = Get-CtmLabObject pvc $n
+        if ($claim.status.phase -ne 'Bound' -or !$claim.spec.volumeName) { throw "Check PVC $n" }
+        if ($claim.metadata.uid -ne $claims[$n] -or $claim.spec.volumeName -ne ("pvc-" + $claims[$n])) { throw "Changed binding: $n" }
+        Write-Host "$n PVC-UID=$($claim.metadata.uid) PV=$($claim.spec.volumeName)"
+    }
+    }
+    Test-CtmState $old
+    $target = Get-CtmLabObject pod 'ctm-pg-2'
+    $rv = $target.metadata.resourceVersion
+    if (!$rv -or $target.metadata.uid -ne $old -or $target.metadata.deletionTimestamp -or $target.metadata.labels.'cnpg.io/instanceRole' -ne 'replica') { throw 'Target changed. Stop.' }
+    $recovery = Read-CtmLabSql 'ctm-pg-2' 'SELECT pg_is_in_recovery();'
+    if ($recovery -ne 't') { throw 'Not a replica' }
+    $body = @{
+        apiVersion='policy/v1'
+        kind='Eviction'
+        metadata=@{name='ctm-pg-2';namespace='ctm-db-lab'}
+        deleteOptions=@{preconditions=@{uid=$old;resourceVersion=$rv}}
+    } | ConvertTo-Json -Depth 6 -Compress
+    $path = '/api/v1/namespaces/ctm-db-lab/pods/ctm-pg-2/eviction'
+    Write-Host "Requesting eviction of ctm-pg-2 UID=$old"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $body | kubectl --context docker-desktop create --raw $path -f -
+    if ($LASTEXITCODE -ne 0) { throw 'Eviction not confirmed. Inspect status and PDB. Do not force.' }
+    $newUid = $null
+    while ($timer.Elapsed.TotalSeconds -lt 300) {
+        Start-Sleep -Seconds 2
+        $raw = & kubectl @k get pod ctm-pg-2 --ignore-not-found -o json --request-timeout=10s
+        if ($LASTEXITCODE -ne 0) { throw 'Check cluster status' }
+        if (!$raw) { continue }
+        $new = $raw | ConvertFrom-Json
+        if (!$new.metadata.uid -or $new.metadata.uid -eq $old -or $new.metadata.deletionTimestamp) { continue }
+        if (!($new.status.conditions | Where-Object { $_.type -eq 'Ready' -and $_.status -eq 'True' })) { continue }
+        $newUid = $new.metadata.uid
+        break
+    }
+    if (!$newUid) { throw 'Replacement not ready within observation window. Inspect events.' }
+    Write-Host "New UID=$newUid PodReadySeconds=$($timer.Elapsed.TotalSeconds)"
+    $restored = $false
+    while ($timer.Elapsed.TotalSeconds -lt 420) {
+        $state = Get-CtmLabObject 'clusters.postgresql.cnpg.io' 'ctm-pg'
+        if ($state.status.currentPrimary -ne 'ctm-pg-1') { throw 'Primary changed' }
+        if ($state.status.readyInstances -eq 3) {
+            $count = Read-CtmLabSql 'ctm-pg-1' "SELECT count(*) FROM pg_stat_replication WHERE state='streaming' AND sync_state='quorum' AND application_name IN ('ctm-pg-2','ctm-pg-3');"
+            if ($count -eq '2') { $restored = $true; break }
+        }
+        Start-Sleep -Seconds 2
+    }
+    if (!$restored) { throw 'Check streaming and cluster readiness' }
+    Write-Host "QuorumObservedSeconds=$($timer.Elapsed.TotalSeconds)"
+    Test-CtmState $newUid
+    Write-Host 'PASS HA-01 | new UID | same claims | 2 streams | 9/9 markers' -ForegroundColor Green
+}

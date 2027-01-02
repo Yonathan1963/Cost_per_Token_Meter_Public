@@ -1,0 +1,42 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $k = @('--context','docker-desktop','--request-timeout=30s')
+    $from = '2026-12-16T18:08:35Z'
+    $targets = @(
+        'ctm-db-lab ctm-pg-1 postgres current'
+        'cnpg-system cnpg-cloudnative-pg-587cfff756-pzh5f manager previous'
+        'cnpg-system cnpg-cloudnative-pg-587cfff756-pzh5f manager current'
+        'cnpg-system cnpg-cloudnative-pg-587cfff756-g5chh manager current'
+        'cnpg-system cnpg-cloudnative-pg-587cfff756-7kzgb manager current'
+        'kube-system kube-proxy-7hrbn kube-proxy current'
+    )
+    Write-Host 'HA-06.5s | UTC 2026-12-16 18:08:35 through 18:09:59 | read only'
+    foreach ($target in $targets) {
+        $ns,$pod,$container,$mode = $target.Split(' ')
+        Write-Host "`n$pod / $mode"
+        $opt = @()
+        if ($mode -eq 'previous') { $opt = @('--previous') }
+        try { $lines = @(& kubectl @k -n $ns logs $pod -c $container --timestamps "--since-time=$from" @opt 2>$null) } catch { Write-Host "LOG QUERY FAILED"; continue }
+        if ($LASTEXITCODE -ne 0) { Write-Host 'LOG QUERY FAILED / unavailable'; continue }
+        $window = @($lines | Where-Object { $_ -match '^2026-12-16T18:(08:(3[5-9]|[45][0-9])|09:[0-5][0-9])[.Z]' })
+        if (!$window.Count) { Write-Host 'NO LINES IN WINDOW'; continue }
+        $first = ($window[0] -split ' ')[0]
+        $last = ($window[-1] -split ' ')[0]
+        Write-Host "Lines=$($window.Count) First=$first Last=$last"
+        $hits = foreach ($line in $window) {
+            $stamp = ($line -split ' ')[0]
+            $tags = @()
+            if ($line -match '10[.]96[.]0[.]1:443\b') { $tags += 'API-IP' }
+            if ($line -match 'i/o timeout|context deadline exceeded|connection refused|no route to host|network is unreachable') { $tags += 'connection-error' }
+            if ($line -match 'successfully acquired lease|became leader') { $tags += 'leadership' }
+            if ($line -match 'caches are synced|caches synced|cache synced|syncProxyRules|syncing iptables') { $tags += 'sync-message' }
+            if ($line -match 'starting cloudnativepg|starting controller|starting workers|unable to start manager') { $tags += 'manager-lifecycle' }
+            if ($tags.Count) { "$stamp $($tags -join ',')" }
+        }
+        $list = @($hits | Where-Object { $_ })
+        Write-Host "Matches=$($list.Count)"
+        $list | Select-Object -First 20
+        if ($list.Count -gt 20) { Write-Host 'Additional matches omitted' }
+    }
+    Write-Host 'END HA-06.5s | no changes'
+}

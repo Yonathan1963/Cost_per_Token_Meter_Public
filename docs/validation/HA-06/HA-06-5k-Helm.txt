@@ -1,0 +1,18 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    Write-Host '=== HA-06.5k | LOCAL ONLY ==='
+    helm version --short
+    if ($LASTEXITCODE -ne 0) { throw 'Helm version failed' }
+    foreach ($cmd in 'template','upgrade') {
+        Write-Host "=== helm $cmd ==="
+        $helpText = & helm $cmd --help
+        if ($LASTEXITCODE -ne 0) { throw "Help failed for $cmd" }
+        $hits = @($helpText | Select-String -Pattern 'post-render' -Context 0,1)
+        if ($hits.Count) { $hits | ForEach-Object { $_.ToString() } }
+        else { Write-Host 'No post-render option found' }
+    }
+    Write-Host '=== Local plugins ==='
+    helm plugin list
+    if ($LASTEXITCODE -ne 0) { throw 'Plugin list failed' }
+    Write-Host 'END HA-06.5k | no cluster changes'
+}

@@ -1,0 +1,29 @@
+Cost per Token Meter {{ .Chart.AppVersion }} is installed as "{{ .Release.Name }}".
+
+1. Wait until the database and the migration job are done:
+     kubectl -n {{ .Release.Namespace }} get cluster,jobs,pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+2. Operator token for the first login:
+     kubectl -n {{ .Release.Namespace }} get secret {{ include "ctm.bootstrapSecret" . }} -o jsonpath='{.data.token}' | base64 -d; echo
+
+3. Open the web UI:
+{{- if .Values.api.ingress.enabled }}
+     https://{{ .Values.api.ingress.host }}/
+{{- else }}
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ctm.fullname" . }}-api 8080:{{ .Values.api.service.port }}
+     then http://localhost:8080/
+{{- end }}
+{{- if .Values.demo.enabled }}
+
+Demo mode: sample rack of the article with the device simulator. Demo tokens
+(demo-operator-token, demo-finance-token, ...) are public. Never use demo mode in production.
+{{- end }}
+{{- if not .Values.database.separateAccounts }}
+
+SECURITY: all services use the database account that owns the tables, so whoever holds its password can switch off
+the protection of final invoices and of the audit log. Give each service its own account:
+see docs/en/operations.md, section 3.5.
+{{- end }}
+
+This software comes WITHOUT ANY WARRANTY (MIT License). It is not a legal-for-trade
+metering system. See docs/en/operations.md before using it as a billing base.

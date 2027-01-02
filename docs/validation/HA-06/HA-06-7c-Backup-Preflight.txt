@@ -1,0 +1,35 @@
+& {
+    $ErrorActionPreference='Stop'
+    $k=@('--context','docker-desktop','--request-timeout=30s','-n','ctm-db-lab')
+    Write-Host "HA-06.7c | READ ONLY | $([DateTime]::UtcNow.ToString('o'))"
+    $drive=[System.IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:LOCALAPPDATA))
+    Write-Host "LocalAppData drive=$($drive.Name) FreeGiB=$([math]::Round($drive.AvailableFreeSpace/1GB,2))"
+    $raw=kubectl @k get clusters.postgresql.cnpg.io ctm-pg -o json
+    if ($LASTEXITCODE -ne 0) { throw 'Cluster query failed' }
+    $cl=(ConvertFrom-Json -InputObject ($raw -join "`n")).status
+    if ($cl.currentPrimary -ne 'ctm-pg-2' -or $cl.targetPrimary -ne 'ctm-pg-2' -or $cl.readyInstances -ne 3) { throw 'Review topology' }
+    function Read-CtmSql([string]$sql) {
+        $out=kubectl @k exec ctm-pg-2 -c postgres -- psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d ctm -c $sql
+        if ($LASTEXITCODE -ne 0) { throw 'SQL failed' }
+        $out
+    }
+    $id=Read-CtmSql 'SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery();'
+    if ($id -ne '7719903963431231519') { throw 'Review system ID' }
+    $sql=@'
+BEGIN READ ONLY;
+SELECT 'DB',datname,pg_get_userbyid(datdba),pg_database_size(oid),datallowconn FROM pg_database WHERE NOT datistemplate ORDER BY datname;
+SELECT 'ROLE',rolname,rolcanlogin,rolsuper FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY rolname;
+SELECT 'EXT-ctm',extname,extversion FROM pg_extension ORDER BY extname;
+SELECT 'TABLESPACE',spcname FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global');
+SELECT 'USER_TABLES-ctm',count(*) FROM pg_stat_user_tables;
+COMMIT;
+'@
+    Read-CtmSql $sql
+    foreach ($tool in 'pg_dump','pg_dumpall','pg_restore') {
+        $v=kubectl @k exec ctm-pg-2 -c postgres -- $tool --version
+        if ($LASTEXITCODE -eq 0) { $v } else { Write-Host "$tool unavailable or exec failed" }
+    }
+    docker --context desktop-linux image inspect postgres:16-alpine --format '{{.Id}}'
+    if ($LASTEXITCODE -ne 0) { Write-Host 'Local restore image unavailable or Docker inspection failed' }
+    Write-Host 'END HA-06.7c | inventory only | no backup created | no changes'
+}

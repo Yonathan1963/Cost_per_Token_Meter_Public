@@ -1,0 +1,58 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+import ast,re,subprocess
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*a):
+    return subprocess.check_output(['git',*a]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('Review HEAD')
+print('HA-07.1z13 |',rev,'| static')
+targets={'db.py':['tx'],'api/main.py':['workbook_import'],'cli.py':['main'],'workbook/io.py':['import_workbook'],'seed.py':['insert_usage'],'engine/allocation.py':['allocate']}
+def safe(node):
+    if node is None:return '-'
+    if isinstance(node,ast.Constant):
+        return repr(node.value) if node.value in (True,False,None,'import-workbook','usage_interval','Usage','UsageInterval') else '?'
+    if isinstance(node,ast.Name):return node.id
+    if isinstance(node,ast.Attribute):return safe(node.value)+'.'+node.attr
+    if isinstance(node,ast.Call):return safe(node.func)+'('+','.join([safe(x) for x in node.args]+[(x.arg or '**')+'='+safe(x.value) for x in node.keywords])+')'
+    if isinstance(node,ast.Subscript):return safe(node.value)+'['+safe(node.slice)+']'
+    if isinstance(node,ast.UnaryOp):return type(node.op).__name__+' '+safe(node.operand)
+    if isinstance(node,ast.Compare):return safe(node.left)+' '+type(node.ops[0]).__name__+' '+safe(node.comparators[0])
+    if isinstance(node,ast.BoolOp):return (' '+type(node.op).__name__+' ').join(map(safe,node.values))
+    if isinstance(node,(ast.Tuple,ast.List)):return ','.join(map(safe,node.elts))
+    return type(node).__name__
+def trace(fn):
+    nodes=sorted(ast.walk(fn),key=lambda n:getattr(n,'lineno',0))
+    parents={x:(n,k) for n in nodes for k,v in ast.iter_fields(n) for x in (v if isinstance(v,list) else [v]) if isinstance(x,ast.AST)}
+    for n in nodes:
+        msg=''
+        if isinstance(n,ast.With):msg='WITH '+', '.join(safe(x.context_expr)+' AS '+safe(x.optional_vars) for x in n.items)
+        elif isinstance(n,ast.If):msg='IF '+safe(n.test)
+        elif isinstance(n,ast.For):msg='FOR '+safe(n.target)+' IN '+safe(n.iter)
+        elif isinstance(n,(ast.Try,ast.Return,ast.Raise,ast.Continue,ast.Break,ast.Yield)):msg=type(n).__name__+(' '+safe(n.value) if isinstance(n,ast.Yield) else '')
+        elif isinstance(n,ast.Call):
+            name=safe(n.func)
+            end=name.split('.')[-1]
+            if end in ('execute','executemany','copy'):
+                sql=ast.unparse(n.args[0]) if n.args else ''
+                hits=re.findall(r'\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE|MERGE\s+INTO|COPY)\s+[\w.]+|\b(?:COMMIT|ROLLBACK|SAVEPOINT|TRUNCATE)\b',sql,re.I)
+                if hits or 'usage_interval' in sql or 'deployment_energy' in sql or 'SELECT' not in sql.upper():msg=name+' '+(','.join(hits) or 'read/dynamic')
+            elif end in ('import_workbook','insert_usage','allocate','commit','rollback','connect','connect_raw','cursor','transaction','tx','connection','finalize') or (fn.name=='import_workbook' and end.startswith('_')):msg=safe(n)
+        if not msg:continue
+        branch=[];p=n
+        while p in parents:
+            p,k=parents[p]
+            if isinstance(p,(ast.If,ast.For,ast.With,ast.Try,ast.While,ast.ExceptHandler)):
+                branch.append(str(p.lineno)+'.'+k)
+        print(n.lineno,'/'.join(reversed(branch)) or '-',msg[:180])
+for path,names in targets.items():
+    src=git('show',rev+':src/ctm/'+path)
+    for name in names:
+        fn=next(f for f in ast.walk(ast.parse(src)) if isinstance(f,(ast.FunctionDef,ast.AsyncFunctionDef)) and f.name==name)
+        print(path,name,fn.lineno,fn.end_lineno,'args',','.join(a.arg for a in fn.args.args+fn.args.kwonlyargs))
+        trace(fn)
+print('END HA-07.1z13 | branch and cursor hints | no DB | no changes')
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1z13' }
+}

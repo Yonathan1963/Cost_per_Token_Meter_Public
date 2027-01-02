@@ -1,0 +1,121 @@
+# Local test installation: PostgreSQL, migrations, demo data, API + web UI, worker,
+# two collector replicas (adapter leases) and the device simulator (Redfish, DCGM,
+# Modbus TCP, SNMP, gateway push).   docker compose up --build   ->   http://localhost:8080
+# Not for production: see deploy/helm for the highly available cluster setup.
+name: cost-per-token-meter
+
+x-ctm-common: &ctm-common
+  build: .
+  image: cost-per-token-meter:local
+  restart: unless-stopped
+
+x-env: &env
+  CTM_LOG_LEVEL: INFO
+
+x-bootstrap-env: &bootstrap-env
+  <<: *env
+  CTM_BOOTSTRAP_TOKEN: ${CTM_BOOTSTRAP_TOKEN:-change-me-operator-token}
+
+# The owner of the tables. It can switch off their rules, so no running service gets it (F-10).
+x-owner: &owner
+  <<: *ctm-common
+  environment:
+    <<: *bootstrap-env
+    CTM_DATABASE_URL: postgresql://ctm:${CTM_DB_PASSWORD:-ctm}@db:5432/ctm
+    CTM_DB_ACCOUNTS_REQUIRED: "true"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      CTM_DB_PASSWORD: ${CTM_DB_PASSWORD:-ctm}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ctm"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  accounts:                 # one database account per service
+    image: postgres:16-alpine
+    command: ["sh", "/accounts/create.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      CTM_DB_API_PASSWORD: ${CTM_DB_API_PASSWORD:-ctm-api}
+      CTM_DB_WORKER_PASSWORD: ${CTM_DB_WORKER_PASSWORD:-ctm-worker}
+      CTM_DB_COLLECTOR_PASSWORD: ${CTM_DB_COLLECTOR_PASSWORD:-ctm-collector}
+    volumes:
+      - ./db/accounts:/accounts:ro
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+
+  migrate:
+    <<: *owner
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      accounts: { condition: service_completed_successfully }
+
+  seed:
+    <<: *owner
+    # demo data: the sample rack of the article, read over real protocols from the simulator
+    command: ["seed", "--demo", "--adapters", "protocols", "--sim-host", "simulator", "--backfill-days", "2"]
+    restart: "no"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  api:
+    <<: *ctm-common
+    command: ["api", "--port", "8080"]
+    environment:
+      <<: *bootstrap-env
+      CTM_DATABASE_URL: postgresql://ctm_api:${CTM_DB_API_PASSWORD:-ctm-api}@db:5432/ctm
+    ports: ["127.0.0.1:8080:8080"]   # local only: the demo tokens are public
+    depends_on:
+      seed: { condition: service_completed_successfully }
+
+  worker:
+    <<: *ctm-common
+    command: ["worker"]
+    healthcheck: { disable: true }
+    environment:
+      <<: *env
+      CTM_DATABASE_URL: postgresql://ctm_worker:${CTM_DB_WORKER_PASSWORD:-ctm-worker}@db:5432/ctm
+      CTM_WORKER_INTERVAL_S: "30"
+    depends_on:
+      seed: { condition: service_completed_successfully }
+
+  collector:
+    <<: *ctm-common
+    command: ["collector"]
+    environment:
+      <<: *env
+      CTM_DATABASE_URL: postgresql://ctm_collector:${CTM_DB_COLLECTOR_PASSWORD:-ctm-collector}@db:5432/ctm
+    healthcheck: { disable: true }
+    deploy:
+      replicas: 2   # each adapter is read by exactly one replica (advisory-lock lease)
+    depends_on:
+      seed: { condition: service_completed_successfully }
+
+  simulator:
+    build: .
+    image: cost-per-token-meter:local
+    restart: unless-stopped
+    command: ["simulator"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9400/metrics', timeout=2)"]
+      interval: 15s
+    environment:
+      CTM_LOG_LEVEL: INFO
+      CTM_SIM_API_URL: http://api:8080
+      CTM_SIM_INGEST_TOKEN: demo-ingest-token
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:

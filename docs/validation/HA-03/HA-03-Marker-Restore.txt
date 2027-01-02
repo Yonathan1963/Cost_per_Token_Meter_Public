@@ -1,0 +1,55 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    $ids = @('f72b817d626b46fab933aed221886bd8','89e3161c41d24bc093b463c1e21806b0','235e5be57265430c8a6b16c283a9f9ea')
+    $k = @('--context','docker-desktop','-n','ctm-db-lab')
+    $pod = kubectl @k get clusters.postgresql.cnpg.io ctm-pg -o jsonpath='{.status.currentPrimary}'
+    if ($LASTEXITCODE -ne 0 -or $pod -ne 'ctm-pg-2') { throw 'Check primary' }
+    $sys = kubectl @k exec ctm-pg-2 -c postgres -- psql -X -qAt -U postgres -d ctm -c 'SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery();'
+    if ($LASTEXITCODE -ne 0 -or $sys -ne '7719903963431231519') { throw 'Check cluster identity' }
+    $tag = [guid]::NewGuid().ToString('N')
+    $dir = Join-Path $env:LOCALAPPDATA "CTM-Lab\Backups\$tag"
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $file = Join-Path $dir 'markers.dump'
+    $schemas = ($ids | ForEach-Object { "--schema=ha_probe_$_" }) -join ' '
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo.FileName = (Get-Command kubectl.exe).Source
+    $proc.StartInfo.Arguments = "--context docker-desktop -n ctm-db-lab exec ctm-pg-2 -c postgres -- pg_dump -U postgres -d ctm -Fc --strict-names $schemas"
+    $proc.StartInfo.UseShellExecute = $false
+    $proc.StartInfo.RedirectStandardOutput = $true
+    $stream = [IO.File]::Create("$file.part")
+    try {
+        [void]$proc.Start()
+        $proc.StandardOutput.BaseStream.CopyTo($stream)
+        $proc.WaitForExit()
+        if ($proc.ExitCode -ne 0 -or $stream.Length -lt 5) { throw 'pg_dump failed' }
+    } finally { $stream.Dispose(); $proc.Dispose() }
+    Move-Item -LiteralPath "$file.part" -Destination $file
+    $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    Set-Content -LiteralPath "$file.sha256" -Value $hash -Encoding ASCII
+    Write-Host "Archive=$file SHA256=$hash"
+    $name = "ctm-restore-$tag"
+    $cid = docker run --detach --rm --network none --name $name -e "POSTGRES_PASSWORD=$tag" postgres:16-alpine
+    if ($LASTEXITCODE -ne 0 -or !$cid) { throw 'Restore container failed to start' }
+    try {
+        $ok = $false
+        for ($i=0; $i -lt 60; $i++) {
+            & docker exec $name pg_isready -q -h 127.0.0.1 -U postgres
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Start-Sleep -Seconds 1
+        }
+        if (!$ok) { throw 'Restore database not ready' }
+        & docker cp $file "${name}:/tmp/markers.dump"
+        if ($LASTEXITCODE -ne 0) { throw 'Copy failed' }
+        & docker exec $name pg_restore -U postgres -d postgres --exit-on-error --no-owner --no-acl /tmp/markers.dump
+        if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+        foreach ($id in $ids) {
+            $row = @(& docker exec $name psql -X -qAt -U postgres -d postgres -c "SELECT marker FROM ha_probe_${id}.probe;")
+            if ($LASTEXITCODE -ne 0 -or $row.Count -ne 1 -or $row[0] -cne $id) { throw "Mismatch $id" }
+            Write-Host "Restored $id"
+        }
+        Write-Host 'PASS | 3/3 markers restored | no failover' -ForegroundColor Green
+    } finally {
+        & docker stop $cid | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Check temporary container $name" }
+    }
+}

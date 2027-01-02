@@ -1,0 +1,53 @@
+& {
+ $ErrorActionPreference='Stop'
+ $code=@'
+import ast, subprocess, re
+rev='e6e573645f1498e5b6cb0e51fdaf3ccfb6ae6d0e'
+def git(*a):
+    return subprocess.check_output(['git',*a]).decode('utf-8-sig')
+if git('rev-parse','HEAD').strip()!=rev: raise SystemExit('HEAD changed')
+def source(path):
+    return git('cat-file','blob',rev+':'+path)
+def query(path,line):
+    calls=[x for x in ast.walk(ast.parse(source(path))) if isinstance(x,ast.Call) and x.lineno==line and getattr(x.func,'attr','')=='execute']
+    q,=[ast.literal_eval(x.args[0]) for x in calls]
+    return q
+ddl='\n'.join(source('db/migrations/0002_application.sql').splitlines()[114:136])
+ddl=re.sub(r' REFERENCES \w+','',ddl)
+if 'NULLS NOT DISTINCT' not in ddl: raise SystemExit('Review index')
+start="'2026-12-17 10:00:00+00'"
+end="'2026-12-17 11:00:00+00'"
+u=dict(ts_start=start,ts_end=end,tenant_id="'t'",app_id="'a'",api_key_id='NULL',deployment_id="'d'",route_tier='NULL',input=100,cache_write=0,cache_read=0,output=0,reasoning=0,requests=1,failed=0,source="'gateway'")
+put=query('src/ctm/seed.py',260)%u
+roll=';\n'.join(query('src/ctm/engine/rollup.py',i)%(start,end) for i in [8,10])
+bill=query('src/ctm/engine/billing.py',54)%("'t'",start,end)
+sql="""BEGIN;
+SET TIME ZONE 'UTC';
+"""+ddl+"""
+CREATE TABLE request_usage AS SELECT ts_start AS ts, tenant_id, app_id, api_key_id, deployment_id, route_tier, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, reasoning_tokens, 'ok'::text AS status FROM usage_interval WITH NO DATA;
+"""
+for label,step in [('gateway',put),('repeat',put),('overlap','INSERT INTO request_usage SELECT ts_start,tenant_id,app_id,api_key_id,deployment_id,route_tier,input_tokens,cache_write_tokens,cache_read_tokens,output_tokens,reasoning_tokens,\'ok\' FROM usage_interval; '+roll),('reroll',roll),('roll_only',"DELETE FROM usage_interval WHERE source='gateway'")]:
+    sql+=step+";\nSELECT '"+label+"', (SELECT count(*) FROM usage_interval), input FROM ("+bill+") b;\n"
+sql+='ROLLBACK;'
+print('HA-07.1d | '+rev+' | synthetic data only',flush=True)
+docker=['docker','--context','desktop-linux']
+image=subprocess.check_output(docker+['image','inspect','postgres:16-alpine','--format','{{.Id}}'],text=True).strip()
+print('Image='+image,flush=True)
+shell="""set -eu
+export PGDATA=/tmp/ctmdata
+initdb -D "$PGDATA" -A trust --locale=C >/dev/null
+pg_ctl -D "$PGDATA" -o "-k /tmp -c listen_addresses=" -l /tmp/pglog -w start >/dev/null || { cat /tmp/pglog >&2; exit 1; }
+psql -h /tmp -d postgres -XAtq -v ON_ERROR_STOP=1 -c 'SHOW server_version'
+psql -h /tmp -d postgres -XAtq -v ON_ERROR_STOP=1
+pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
+"""
+r=subprocess.run(docker+['run','--rm','-i','--network','none','--user','postgres','--entrypoint','sh',image,'-c',shell],input=sql.encode(),stdout=subprocess.PIPE,timeout=120)
+lines=r.stdout.decode().splitlines()
+print(*lines,sep='\n')
+if r.returncode or not lines or not lines[0].startswith('16.') or lines[1:]!=['gateway|1|100','repeat|1|100','overlap|2|200','reroll|2|200','roll_only|1|100']:
+    raise SystemExit('Review result')
+print('REPRODUCED HA-07.1d | same 100 tokens summed as 200 | billing input only')
+'@
+ $code | python -I -B -
+ if ($LASTEXITCODE -ne 0) { throw 'Review HA-07.1d' }
+}
